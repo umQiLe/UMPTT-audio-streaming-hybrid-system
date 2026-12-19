@@ -90,7 +90,7 @@ export default function ThemeSwitch({ isDark, toggleTheme, height = 56 }) {
         }}
         className={`
           absolute top-0 left-0
-          rounded-full p-1 cursor-pointer transition-colors duration-700 ease-in-out outline-none overflow-hidden
+          rounded-full p-1 cursor-pointer transition-colors duration-700 ease-in-out focus-visible:ring-4 focus-visible:ring-ring overflow-hidden
           ${
             isDark
               ? "bg-[#1e2b3a] shadow-[inset_0_0_10px_rgba(255,255,255,0.1)]" // Night Sky
@@ -98,6 +98,7 @@ export default function ThemeSwitch({ isDark, toggleTheme, height = 56 }) {
           }
         `}
         aria-label="Toggle Theme"
+        aria-pressed={isDark}
       >
         {/* --- Background Elements Layer --- */}
         <div className="absolute inset-0 rounded-full pointer-events-none">

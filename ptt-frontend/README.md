@@ -1,16 +1,37 @@
-# React + Vite
+# UMPTT classroom
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+UMPTT lets students request a speaking turn and use push-to-talk. The lecturer controls the queue, listens to the current speaker and can review participation and connection quality.
 
-Currently, two official plugins are available:
+## Try the local classroom
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+Use Node.js 24 with npm. Run these commands from the repository root on a fresh checkout. See the [complete setup guide](../SETUP.md) for Windows, Firebase and real devices.
 
-## React Compiler
+```powershell
+npm --prefix ptt-backend ci --ignore-scripts
+npm --prefix ptt-frontend ci --ignore-scripts
+npm --prefix ptt-frontend run demo
+```
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+With dependencies already installed, only the last command is needed. Open [the role chooser](http://127.0.0.1:4180/) in Chrome. To use a different local port, run `npm --prefix ptt-frontend run demo -- 4181`. Stop the server with Ctrl+C.
 
-## Expanding the ESLint configuration
+1. Open Dr. Lee, Aya Tan and Ben Lim from the chooser. Each opens in a separate tab.
+2. As Aya, choose **Request to Speak**. Hold the talk button, Space or Enter. Release to mute. Choose **Release Floor** to give up the turn.
+3. While Aya has the floor, request a turn as Ben. On the lecturer dashboard, choose **Requests** and **Grant**. Ben must hold the button before transmitting.
+4. Pause the room and refresh the lecturer tab. A quick refresh retains attendance and the pause. Resume, open **Statistics**, then check **System Health** or download the fictional class report.
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+The demo binds only to `127.0.0.1`. Its QR code points back to this computer. It uses fictional participants, a generated tone, local WebRTC peers and in-memory records. It disables device microphone and camera permissions, and it does not need Firebase, HTTPS setup, administrator privileges or firewall changes. The tone can be heard through the lecturer tab. Use its speaker button to mute playback.
+
+## Test the changes
+
+Run from the repository root.
+
+```powershell
+npm --prefix ptt-backend test -- --runInBand --runTestsByPath tests/stats.test.js tests/websocket.test.js tests/classroom.integration.test.js
+npm --prefix ptt-frontend test
+npm --prefix ptt-frontend run lint
+npm --prefix ptt-frontend run demo:build
+```
+
+The demo bundle uses a separate in-memory Vite build. Its test identities and audio adapter are confined to that build. Production needs its existing sign-in provider, HTTPS configuration and device setup. Test with real hardware and an authorized account before using the changes in class.
+
+See the [review plan](../docs/classroom-review.md) and [verification notes](../docs/verification.md) for reproducible findings and release checks.

@@ -60,11 +60,10 @@ export default function Footer() {
       </footer>
 
       {/* Info Modal for displaying content from links */}
-      <InfoModal
-        isOpen={modalOpen}
+      {modalOpen && <InfoModal
         onClose={() => setModalOpen(false)}
         initialView={modalView}
-      />
+      />}
     </>
   );
 }

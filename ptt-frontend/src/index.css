@@ -27,10 +27,11 @@
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
   --color-primary: var(--primary);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
+  --color-primary-foreground: var(--background);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
   --color-destructive: var(--destructive);
   --color-warning: var(--warning);
   --color-alert: var(--alert);
@@ -58,7 +59,7 @@
   --card-foreground: oklch(0.145 0 0);
   --primary: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
+  --muted-foreground: oklch(0.49 0 0);
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
@@ -160,6 +161,15 @@ The base layer is typically used for global styles, CSS resets, and default elem
     padding: 0;
   }
 
+  :is(button, input, a):focus-visible {
+    outline: 3px solid var(--ring);
+    outline-offset: 3px;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
   button {
     /* Smooth transition for the transform property */
     transition: transform 0.1s cubic-bezier(0.4, 0, 0.2, 1);
@@ -167,7 +177,7 @@ The base layer is typically used for global styles, CSS resets, and default elem
   }
 
   /* The shrink effect when the button is actively clicked */
-  button:active {
+  button:not(:disabled):active {
     transform: scale(0.96);
   }
 
@@ -181,7 +191,7 @@ The base layer is typically used for global styles, CSS resets, and default elem
     button {
       transition: none;
     }
-    button:active {
+    button:not(:disabled):active {
       transform: none;
     }
     a.nav-link:active {

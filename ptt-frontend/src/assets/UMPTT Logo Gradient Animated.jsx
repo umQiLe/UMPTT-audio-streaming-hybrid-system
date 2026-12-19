@@ -1,4 +1,4 @@
-import React, { useId, useState, useEffect, useRef } from "react";
+import React, { useCallback, useId, useState, useEffect, useRef } from "react";
 
 export default function Logo({ className, style }) {
   const id = useId();
@@ -13,16 +13,16 @@ export default function Logo({ className, style }) {
     isHoveringRef.current = isHovering;
   }, [isHovering]);
 
-  const triggerFlow = () => {
+  const triggerFlow = useCallback(() => {
     const anims = [
       document.getElementById(`${animId}-c1`),
       document.getElementById(`${animId}-c2`),
       document.getElementById(`${animId}-c3`),
     ];
     anims.forEach((a) => {
-      if (a) a.beginElement();
+      a?.beginElement?.();
     });
-  };
+  }, [animId]);
 
   useEffect(() => {
     const anim = document.getElementById(`${animId}-c1`);
@@ -42,7 +42,7 @@ export default function Logo({ className, style }) {
         anim.removeEventListener("endEvent", handleAnimationEnd);
       }
     };
-  }, [animId]);
+  }, [animId, triggerFlow]);
 
   const handleMouseEnter = () => {
     setIsHovering(true);

@@ -19,19 +19,20 @@ class ReportService {
         doc.moveDown(2); // Ensure spacing
         const overviewY = doc.y;
 
-        doc.rect(50, overviewY, 495, 80).fill('#f5f5f5').stroke();
+        doc.rect(50, overviewY, 495, 95).fill('#f5f5f5').stroke();
         doc.fillColor('#000000'); // Reset black
 
         const startY = overviewY + 15; // Start text INSIDE the box
         doc.fontSize(14).font('Helvetica-Bold').text('Session Overview', 60, startY);
-        doc.fontSize(10).font('Helvetica').text(`Session ID: ${stats.sessionId}`, 60, startY + 25);
-        doc.text(`Duration: ${this._calculateDuration(stats.startTime, stats.endTime)}`, 60, startY + 40);
-        doc.text(`Total Users: ${stats.totalUsers}`, 300, startY + 25);
-        doc.text(`Active Speakers: ${stats.activeUsers} (${stats.participationRate}%)`, 300, startY + 40);
+        doc.fontSize(10).font('Helvetica').text(`Session ID: ${stats.sessionId}`, 60, startY + 23, { width: 470 });
+        doc.text(`Duration: ${this._calculateDuration(stats.startTime, stats.endTime)}`, 60, startY + 42);
+        doc.text(`Total Users: ${stats.totalUsers}`, 60, startY + 58);
+        doc.text(`Active Speakers: ${stats.activeUsers} (${stats.participationRate}%)`, 300, startY + 58);
 
-        doc.y = overviewY + 80; // Move cursor after box
+        doc.y = overviewY + 95;
+        doc.x = 50;
 
-        doc.moveDown(4);
+        doc.moveDown(2);
 
         // --- Smart Analysis (The "Algorithm") ---
         doc.fontSize(16).font('Helvetica-Bold').text('Key Insights & Analysis');
@@ -44,7 +45,7 @@ class ReportService {
             const color = insight.type === 'positive' ? '#22c55e' : (insight.type === 'negative' ? '#ef4444' : '#3b82f6');
 
             doc.fontSize(10).font('Helvetica'); // Measure with correct font
-            const descHeight = doc.heightOfString(insight.description, { width: 440 });
+            const descHeight = doc.heightOfString(insight.description, { width: 430 });
             const totalHeight = Math.max(30, descHeight + 20);
 
             doc.rect(50, iy, 3, totalHeight).fill(color); // Dynamic Indicator strip
@@ -57,6 +58,8 @@ class ReportService {
         doc.moveDown(2);
 
         // --- Student Performance Table ---
+        if (doc.y + 80 > 750) doc.addPage();
+        doc.x = 50;
         doc.fillColor('#000000').fontSize(16).font('Helvetica-Bold').text('Student Performance Matrix');
         doc.moveDown(1);
 
@@ -66,6 +69,12 @@ class ReportService {
 
         let y = tableTop + 25;
         stats.studentPerformance.forEach((student, i) => {
+            // Break only when another row exists, avoiding an empty header page.
+            if (y > 750) {
+                doc.addPage();
+                this._drawTableRow(doc, 50, ['Name', 'Email', 'Speaks', 'Duration', 'Score'], true);
+                y = 75;
+            }
             // Background row striping
             if (i % 2 === 0) {
                 doc.rect(50, y - 5, 495, 20).fill('#fafafa').stroke();
@@ -80,14 +89,6 @@ class ReportService {
                 student.engagementScore.toString()
             ]);
             y += 20;
-
-            // New Page Check
-            if (y > 750) {
-                doc.addPage();
-                y = 50;
-                this._drawTableRow(doc, y, ['Name', 'Email', 'Speaks', 'Duration', 'Score'], true);
-                y += 25;
-            }
         });
 
 
@@ -108,11 +109,16 @@ class ReportService {
         const techInsights = this._generateTechInsights(stats);
 
         const cardsY = doc.y;
-        this._drawMetricCard(doc, 50, cardsY, 'Avg Network RTT', `${Math.round(this._calculateAvgLatency(stats))} ms`, parseFloat(stats.avgAudioLatency) > 150 ? 'bad' : 'good');
-        this._drawMetricCard(doc, 220, cardsY, 'Max Jitter', `${stats.maxJitter} ms`, parseFloat(stats.maxJitter) > 30 ? 'bad' : 'good');
+        const latency = this._measurement(stats.avgAudioLatency);
+        const jitter = this._measurement(stats.maxJitter);
+        this._drawMetricCard(doc, 50, cardsY, 'Avg Audio RTT', latency === null ? 'N/A' : latency + ' ms',
+            latency === null ? 'neutral' : latency > 150 ? 'bad' : 'good');
+        this._drawMetricCard(doc, 220, cardsY, 'Max Jitter', jitter === null ? 'N/A' : jitter + ' ms',
+            jitter === null ? 'neutral' : jitter > 30 ? 'bad' : 'good');
         this._drawMetricCard(doc, 390, cardsY, 'Stream Stability', this._calculateStability(stats), 'neutral');
 
         doc.y = cardsY + 80 + 30; // Move past cards
+        doc.x = 50;
 
         doc.fontSize(14).font('Helvetica-Bold').text('Technical Observations');
         doc.moveDown(0.5);
@@ -122,7 +128,7 @@ class ReportService {
             const color = insight.type === 'positive' ? '#22c55e' : (insight.type === 'negative' ? '#ef4444' : '#3b82f6');
 
             doc.fontSize(10).font('Helvetica');
-            const descHeight = doc.heightOfString(insight.description, { width: 440 });
+            const descHeight = doc.heightOfString(insight.description, { width: 430 });
             const totalHeight = Math.max(30, descHeight + 20);
 
             doc.rect(50, iy, 3, totalHeight).fill(color);
@@ -142,27 +148,32 @@ class ReportService {
 
     _generateTechInsights(stats) {
         const insights = [];
-        const avgLat = this._calculateAvgLatency(stats);
-        const maxJitter = parseFloat(stats.maxJitter);
+        const avgLat = this._measurement(stats.avgAudioLatency);
+        const maxJitter = this._measurement(stats.maxJitter);
 
-        if (avgLat < 50) insights.push({ type: 'positive', title: 'Excellent Network', description: `Average latency was very low (${avgLat}ms), ensuring real-time response.` });
+        if (avgLat === null) insights.push({ type: 'neutral', title: 'Audio RTT unavailable', description: 'No audio round-trip time samples were recorded.' });
+        else if (avgLat < 50) insights.push({ type: 'positive', title: 'Low Latency', description: `Average audio round-trip time was ${avgLat} ms.` });
         else if (avgLat > 150) insights.push({ type: 'negative', title: 'High Latency', description: `Network lag detected (${avgLat}ms avg). This may affect PTT responsiveness.` });
         else insights.push({ type: 'neutral', title: 'Stable Network', description: `Latency is within acceptable limits (${avgLat}ms).` });
 
-        if (maxJitter > 50) insights.push({ type: 'negative', title: 'Audio Instability', description: `High jitter (${maxJitter}ms) detected. Audio might have sounded robotic or cut out.` });
-        else insights.push({ type: 'positive', title: 'Stable Audio Stream', description: `Jitter remained low (<30ms), indicating a smooth voice experience.` });
+        if (maxJitter === null) insights.push({ type: 'neutral', title: 'Jitter unavailable', description: 'No audio jitter samples were recorded.' });
+        else if (maxJitter > 30) insights.push({ type: 'negative', title: 'Audio Instability', description: `Peak jitter reached ${maxJitter} ms. Speech may have sounded uneven.` });
+        else insights.push({ type: 'positive', title: 'Low Jitter', description: `Peak jitter stayed at or below 30 ms (${maxJitter} ms).` });
 
         return insights;
     }
 
-    _calculateAvgLatency(stats) {
-        return parseFloat(stats.avgAudioLatency || 0);
+    _measurement(value) {
+        if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
+        const number = Number(value);
+        return Number.isFinite(number) && number >= 0 ? number : null;
     }
 
     _calculateStability(stats) {
-        const lat = this._calculateAvgLatency(stats);
-        const jit = parseFloat(stats.maxJitter);
-        if (lat < 100 && jit < 30) return 'High';
+        const lat = this._measurement(stats.avgAudioLatency);
+        const jit = this._measurement(stats.maxJitter);
+        if (lat === null || jit === null) return 'N/A';
+        if (lat < 100 && jit <= 30) return 'High';
         if (lat < 200 && jit < 60) return 'Medium';
         return 'Low';
     }
@@ -178,8 +189,8 @@ class ReportService {
         // Time   : x=430, w=50 (Center)
         // Score  : x=490, w=50 (Center)
 
-        doc.text(columns[0], 60, y, { width: 140, ellipsis: true });
-        doc.text(columns[1], 210, y, { width: 150, ellipsis: true });
+        doc.text(columns[0], 60, y, { width: 140, height: 14, ellipsis: true });
+        doc.text(columns[1], 210, y, { width: 150, height: 14, ellipsis: true });
         doc.text(columns[2], 370, y, { width: 50, align: 'center' });
         doc.text(columns[3], 430, y, { width: 50, align: 'center' });
         doc.text(columns[4], 490, y, { width: 50, align: 'center' });
@@ -200,6 +211,9 @@ class ReportService {
 
         // 1. Participation Insight
         const rate = parseFloat(stats.participationRate);
+        if (!stats.studentPerformance?.length) {
+            return [{ type: 'neutral', title: 'No attendance yet', description: 'No students joined this session.' }];
+        }
         if (rate > 60) {
             insights.push({
                 type: 'positive',
@@ -221,18 +235,19 @@ class ReportService {
         }
 
         // 2. Dominance Insight
-        if (stats.studentPerformance && stats.studentPerformance.length > 0) {
+        if (stats.studentPerformance.some(student => student.speakCount > 0)) {
             const top = stats.studentPerformance[0];
-            const totalDuration = stats.avgSpeakingDuration * stats.activeUsers; // Approximate
+            const longest = stats.studentPerformance.reduce((best, row) =>
+                Number(row.totalDuration) > Number(best.totalDuration) ? row : best);
             const realTotal = stats.studentPerformance.reduce((acc, s) => acc + parseFloat(s.totalDuration), 0);
 
             if (realTotal > 0) {
-                const dominance = (parseFloat(top.totalDuration) / realTotal) * 100;
+                const dominance = (parseFloat(longest.totalDuration) / realTotal) * 100;
                 if (dominance > 40) {
                     insights.push({
                         type: 'neutral',
                         title: 'Dominant Speaker',
-                        description: `${top.name} contributed ${dominance.toFixed(1)}% of the total speaking time.`
+                        description: `${longest.name} contributed ${dominance.toFixed(1)}% of the total speaking time.`
                     });
                 }
             }

@@ -5,252 +5,124 @@ import { ChartRadialText } from "./RadialChart";
 import { ChartLineInteractive as LineChart } from "./LineChart";
 import AudioLatencyChart from "./AudioLatencyChart";
 
-/**
- * StatisticsPage Component
- *
- * Displays real-time and historical statistics for the current session.
- * Features:
- * - Session Metrics: Active users, participation rates, engagement scores.
- * - System Health: Network latency, audio latency, jitter tracking.
- * - Interactive Charts: Line, Area, and Radial charts for visualizing trends.
- * - PDF Report generation link.
- */
-const StatisticsPage = () => {
-  const [stats, setStats] = React.useState(null);
-  const [loading, setLoading] = React.useState(true);
-  const [error, setError] = React.useState(null);
+import { useOutletContext } from "react-router-dom";
+import { toast } from "sonner";
+import { classroomMetrics } from "../lib/classroomMetrics";
+import { classroomRequest } from "../services/classroomApi";
 
-  /**
-   * Fetches current session statistics from the API.
-   * Handles 404s (no active session) and generic network errors.
-   */
-  const fetchStats = async () => {
-    try {
-      setLoading(true);
-      const res = await fetch("/api/session/current/stats");
-      if (!res.ok) {
-        if (res.status === 404)
-          throw new Error("No active session or stats found.");
-        throw new Error("Failed to fetch stats.");
-      }
-      const data = await res.json();
-      setStats(data);
-      setError(null);
-    } catch (err) {
-      setError(err.message);
-      setStats(null);
-    } finally {
-      setLoading(false);
-    }
-  };
+function useStatistics(user, connected) {
+  const [result, setResult] = React.useState({});
+  const [attempt, setAttempt] = React.useState(0);
 
-  // Initial data fetch on component mount
   React.useEffect(() => {
-    fetchStats();
-  }, []);
-
-  // Set up auto-refresh polling
-  // Polls every 5 seconds normally, or every 60 seconds if an error occurs.
-  React.useEffect(() => {
-    const intervalTime = error ? 60000 : 5000;
-    const interval = setInterval(fetchStats, intervalTime);
-    return () => clearInterval(interval);
-  }, [error]);
-
-  /**
-   * Processes raw event and sample data into time-series buckets for charting.
-   * Aggregates data by minute to provide meaningful trend lines.
-   *
-   * @param {Array} events - List of session events (e.g., SPEAK_GRANTED).
-   * @param {Array} latencySamples - Network latency samples.
-   * @param {Array} webrtcSamples - WebRTC audio stats samples.
-   * @returns {Object} Processed data structures for various charts.
-   */
-  const processTimeSeries = (events, latencySamples, webrtcSamples) => {
-    if (!events) return { areaData: [], lineData: [], audioData: [] };
-
-    // Dictionary to hold aggregated data by timestamp key (minute precision)
-    const buckets = {};
-
-    const getBucket = (timestamp) => {
-      const time = new Date(timestamp);
-      // Normalize to the nearest minute for aggregation
-      time.setSeconds(0, 0);
-      const key = time.toISOString();
-
-      if (!buckets[key])
-        buckets[key] = {
-          date: key,
-          mobile: 0,
-          desktop: 0,
-          requests: 0,
-          grants: 0,
-          latencySum: 0,
-          latencyCount: 0,
-          latencyMax: 0,
-          webrtcSum: 0,
-          webrtcCount: 0,
-          webrtcMax: 0,
-        };
-      return buckets[key];
-    };
-
-    // Aggregate Event Data
-    events.forEach((e) => {
-      const b = getBucket(e.timestamp);
-      if (e.type === "REQUEST_TO_SPEAK") {
-        b.requests += 1;
-      }
-      if (e.type === "SPEAK_GRANTED") {
-        b.grants += 1;
-      }
-    });
-
-    // Aggregate Network Latency Data
-    if (latencySamples) {
-      latencySamples.forEach((s) => {
-        const b = getBucket(s.timestamp);
-        b.latencySum += s.rtt;
-        b.latencyCount += 1;
-        if (s.rtt > b.latencyMax) b.latencyMax = s.rtt;
-      });
-    }
-
-    // Aggregate WebRTC Audio Data
-    if (webrtcSamples) {
-      webrtcSamples.forEach((s) => {
-        const b = getBucket(s.timestamp);
-        if (s.rtt) {
-          b.webrtcSum += s.rtt;
-          b.webrtcCount += 1;
-          if (s.rtt > b.webrtcMax) b.webrtcMax = s.rtt;
+    if (!connected) return;
+    const controller = new AbortController();
+    let timer;
+    async function refresh() {
+      let delay = 5000;
+      try {
+        const response = await classroomRequest(user, "session/current/stats", controller.signal);
+        if (controller.signal.aborted) return;
+        if (response.status === 404) {
+          setResult({ error: "Waiting for the classroom to start." });
+        } else if (response.status === 401 || response.status === 403) {
+          setResult({ error: "Sign in as the lecturer who started this session." });
+          delay = 30000;
+        } else if (!response.ok) {
+          throw new Error();
+        } else {
+          const stats = await response.json();
+          if (!controller.signal.aborted) setResult({ stats });
         }
-      });
+      } catch {
+        if (!controller.signal.aborted) setResult({ error: "Could not refresh statistics. Check your connection." });
+        delay = 10000;
+      }
+      if (!controller.signal.aborted) timer = setTimeout(refresh, delay);
     }
-
-    // Convert buckets map to a sorted array
-    const sortedData = Object.values(buckets).sort(
-      (a, b) => new Date(a.date) - new Date(b.date),
-    );
-
-    // Calculate Averages and Map to Chart Fields
-    sortedData.forEach((d) => {
-      if (d.latencyCount > 0) {
-        // Mapping: 'desktop' represents Average Latency, 'mobile' represents Max Latency
-        // This naming convention is specific to the charting library's expected keys or previous requirements.
-        d.desktop = Math.round(d.latencySum / d.latencyCount);
-        d.mobile = d.latencyMax;
-      }
-      if (d.webrtcCount > 0) {
-        d.avg = Math.round(d.webrtcSum / d.webrtcCount);
-        d.max = d.webrtcMax;
-      } else {
-        d.avg = 0;
-        d.max = 0;
-      }
-    });
-
-    // Calculate Global Average Latency
-    let totalLatency = 0;
-    let totalCount = 0;
-    sortedData.forEach((d) => {
-      totalLatency += d.latencySum;
-      totalCount += d.latencyCount;
-    });
-    const globalAvg =
-      totalCount > 0 ? Math.round(totalLatency / totalCount) : 0;
-
-    // Extract Latest Metrics for Real-time Display
-    const lastPoint =
-      sortedData.length > 0 ? sortedData[sortedData.length - 1] : null;
-    const latestMetrics = {
-      latency: lastPoint
-        ? lastPoint.latencyCount > 0
-          ? lastPoint.desktop
-          : 0
-        : 0,
-      audioLatency: lastPoint ? lastPoint.avg : 0,
-      jitter: lastPoint ? lastPoint.max : 0,
+    refresh();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
     };
+  }, [user, connected, attempt]);
 
-    return {
-      lineData: sortedData,
-      areaData: sortedData,
-      audioData: sortedData,
-      globalAvgLatency: globalAvg,
-      latestMetrics,
-    };
-  };
+  return { ...result, retry: () => setAttempt((n) => n + 1) };
+}
 
-  // Memoize processed data to optimize rendering performance
-  const { lineData, areaData, audioData, globalAvgLatency, latestMetrics } =
-    React.useMemo(() => {
-      return stats
-        ? processTimeSeries(
-            stats.events,
-            stats.latencySamples,
-            stats.webrtcSamples,
-          )
-        : {
-            lineData: [],
-            areaData: [],
-            audioData: [],
-            globalAvgLatency: 0,
-            latestMetrics: { latency: 0, audioLatency: 0, jitter: 0 },
-          };
-    }, [stats]);
+const StatisticsPage = () => {
+  const room = useOutletContext();
+  // Drop data, retries and any in-flight report when we leave this classroom.
+  const sessionKey = room.isConnected ? room.sessionStartTime : "disconnected";
+  return <SessionStatistics key={sessionKey} room={room} />;
+};
 
-  // --- UI Components ---
+function SessionStatistics({ room }) {
+  const { user, isConnected, status, reconnect } = room;
+  const { stats, error, retry } = useStatistics(user, isConnected);
   const [activeTab, setActiveTab] = React.useState("session");
+  const [downloading, setDownloading] = React.useState(false);
+  const report = React.useRef(null);
+  React.useEffect(() => () => report.current?.abort(), []);
+  const { lineData, areaData, audioData, latestMetrics } = React.useMemo(
+    () => classroomMetrics(stats), [stats],
+  );
 
-  if (loading && !stats)
+  async function downloadReport() {
+    if (report.current) return;
+    const controller = new AbortController();
+    report.current = controller;
+    setDownloading(true);
+    try {
+      const id = encodeURIComponent(stats.sessionId);
+      const res = await classroomRequest(user, `session/${id}/report`, controller.signal);
+      if (!res.ok || !res.headers.get("content-type")?.includes("application/pdf")) throw new Error();
+      const file = await res.blob();
+      if (controller.signal.aborted) return;
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(file);
+      link.download = `UMPTT-${id}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    } catch {
+      if (!controller.signal.aborted) toast.error("Could not download the report. Check that the session is still open.");
+    } finally {
+      report.current = null;
+      if (!controller.signal.aborted) setDownloading(false);
+    }
+  }
+
+  if (status === "offline" || error) {
     return (
-      <div className="p-6 flex items-center justify-center w-full h-full text-muted-foreground animate-pulse">
-        Loading analytics...
-      </div>
-    );
-  if (error)
-    return (
-      <div className="p-6 flex flex-col items-center justify-center w-full h-full text-center">
-        <div className="bg-destructive/10 p-4 rounded-full mb-6">
-          <AlertTriangle className="w-12 h-12 text-destructive" />
-        </div>
-        <h1 className="text-2xl font-bold mb-3">Connection Issue</h1>
-        <p className="mb-8 text-muted-foreground max-w-md">
-          We couldn't connect to the analytics server. It might be stopped or
-          unreachable.
-          <br />
-          <span className="inline-block mt-2 text-sm font-medium animate-pulse text-primary">
-            Attempting to reconnect...
-          </span>
-        </p>
-        <button
-          onClick={fetchStats}
-          className="px-6 py-2.5 bg-primary/10 text-primary-foreground font-medium rounded-md shadow hover:bg-primary/20 transition-colors"
-        >
-          Retry Connection
+      <div role="alert" className="m-auto flex flex-col items-center gap-4 p-8 text-center">
+        <AlertTriangle size={32} className="text-amber-600" />
+        <h1 className="text-xl font-semibold">{status === "offline" ? "The classroom is disconnected." : error}</h1>
+        <button type="button" onClick={status === "offline" ? reconnect : retry} className="rounded-lg bg-primary px-5 py-3 text-background">
+          {status === "offline" ? "Reconnect" : "Retry now"}
         </button>
       </div>
     );
+  }
+
+  if (!stats || !isConnected) return <p role="status" className="m-auto p-8">Loading statistics…</p>;
 
   return (
-    <div className="p-6 w-full h-full overflow-y-auto custom-scrollbar space-y-6 bg-background text-foreground">
+    <div className="mx-auto min-w-0 w-full max-w-screen-2xl px-4 py-6 sm:px-6 space-y-6 bg-background text-foreground">
       {/* Header & Tabs */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-border pb-4">
         <div>
           <div className="flex items-center gap-3">
-            <h1 className="text-3xl font-bold tracking-tight">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
               Analytics Dashboard
             </h1>
             {stats && stats.sessionId && (
               <button
-                onClick={() => {
-                  window.open(
-                    `/api/session/${stats.sessionId}/report`,
-                    "_blank",
-                  );
-                }}
-                className="inline-flex items-center justify-center rounded-full w-8 h-8 bg-primary/10 text-primary hover:bg-primary/20 transition-colors"
+                onClick={downloadReport}
+                disabled={downloading}
+                aria-label="Download PDF report"
+                className="inline-flex items-center justify-center rounded-full size-11 bg-primary/10 text-primary hover:bg-primary/20 transition-colors"
                 title="Download PDF Report"
               >
                 <FileDown className="w-5 h-5" />
@@ -264,6 +136,7 @@ const StatisticsPage = () => {
 
         <div className="flex bg-muted rounded-lg p-1">
           <button
+            aria-pressed={activeTab === "session"}
             onClick={() => setActiveTab("session")}
             className={`px-4 py-2 text-sm font-medium rounded-md ${
               activeTab === "session"
@@ -274,6 +147,7 @@ const StatisticsPage = () => {
             Session Metrics
           </button>
           <button
+            aria-pressed={activeTab === "system"}
             onClick={() => setActiveTab("system")}
             className={`px-4 py-2 text-sm font-medium rounded-md transition-all ${
               activeTab === "system"
@@ -290,9 +164,9 @@ const StatisticsPage = () => {
       {activeTab === "session" && (
         <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
           {/* KPI Row */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <StatCard
-              title="Active Users"
+              title="Students who spoke"
               value={stats.activeUsers}
               sub={`of ${stats.totalUsers} joined`}
               color="blue"
@@ -305,9 +179,9 @@ const StatisticsPage = () => {
             <StatCard
               title="Participation"
               value={`${stats.participationRate}%`}
-              sub="Students who spoke"
+              sub="Share of attendees"
               color="green"
-              progress={stats.participationRate}
+              progress={Number(stats.participationRate)}
             />
             <StatCard
               title="Avg Duration"
@@ -318,9 +192,9 @@ const StatisticsPage = () => {
             <StatCard
               title="Queue Drop-off"
               value={`${stats.dropOffRate}%`}
-              sub="Requests cancelled"
+              sub="Requests without a grant"
               color="orange"
-              progress={stats.dropOffRate}
+              progress={Number(stats.dropOffRate)}
             />
           </div>
 
@@ -403,81 +277,32 @@ const StatisticsPage = () => {
         </div>
       )}
 
-      {/* --- SYSTEM TAB --- */}
       {activeTab === "system" && (
-        <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-          {/* KPI Row - Technical */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="bg-card p-6 rounded-xl border border-border shadow-sm relative overflow-hidden">
-              <div
-                className={`absolute top-0 right-0 w-24 h-24 bg-gradient-to-br from-blue-500/10 to-transparent rounded-bl-full`}
-              />
-              <h3 className="text-sm font-medium text-muted-foreground">
-                Network Latency (Current)
-              </h3>
-              <div className="mt-2 flex items-baseline gap-2">
-                <span
-                  className={`text-4xl font-bold ${latestMetrics.latency > 150 ? "text-destructive" : "text-foreground"}`}
-                >
-                  {latestMetrics.latency}
-                </span>
-                <span className="text-sm text-muted-foreground">ms</span>
+        <section className="space-y-5">
+          <p className="text-sm text-muted-foreground">Each reading uses its latest minute with data. A dash means no measurement yet.</p>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            {[
+              ["Network round trip", latestMetrics.latency],
+              ["Audio round trip", latestMetrics.audioLatency],
+              ["Max jitter", latestMetrics.jitter],
+            ].map(([label, value]) => (
+              <div key={label} className="rounded-xl border border-border bg-card p-5 shadow-sm">
+                <h3 className="text-sm font-medium text-muted-foreground">{label}</h3>
+                <p className="mt-2 text-3xl font-semibold tabular-nums">
+                  {value === null ? "—" : <>{value} <span className="text-base text-muted-foreground">ms</span></>}
+                </p>
               </div>
-              <div className="mt-2 h-1 w-full bg-muted rounded-full overflow-hidden">
-                <div
-                  className={`h-full ${latestMetrics.latency > 150 ? "bg-destructive" : "bg-blue-500"}`}
-                  style={{
-                    width: `${Math.min(latestMetrics.latency, 500) / 5}%`,
-                  }}
-                />
-              </div>
-            </div>
-
-            <div className="bg-card p-6 rounded-xl border border-border shadow-sm relative overflow-hidden">
-              <div
-                className={`absolute top-0 right-0 w-24 h-24 bg-gradient-to-br from-purple-500/10 to-transparent rounded-bl-full`}
-              />
-              <h3 className="text-sm font-medium text-muted-foreground">
-                Audio Latency (Current)
-              </h3>
-              <div className="mt-2 flex items-baseline gap-2">
-                <span className="text-4xl font-bold text-foreground">
-                  {latestMetrics.audioLatency || 0}
-                </span>
-                <span className="text-sm text-muted-foreground">ms</span>
-              </div>
-            </div>
-
-            <div className="bg-card p-6 rounded-xl border border-border shadow-sm relative overflow-hidden">
-              <div
-                className={`absolute top-0 right-0 w-24 h-24 bg-gradient-to-br from-orange-500/10 to-transparent rounded-bl-full`}
-              />
-              <h3 className="text-sm font-medium text-muted-foreground">
-                Max Jitter (Current)
-              </h3>
-              <div className="mt-2 flex items-baseline gap-2">
-                <span className="text-4xl font-bold text-foreground">
-                  {latestMetrics.jitter || 0}
-                </span>
-                <span className="text-sm text-muted-foreground">ms</span>
-              </div>
-            </div>
+            ))}
           </div>
-
-          {/* Charts */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="min-w-0">
-              <ChartAreaInteractive data={areaData} />
-            </div>
-            <div className="min-w-0">
-              <AudioLatencyChart data={audioData} />
-            </div>
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            {areaData.length ? <div className="min-w-0"><ChartAreaInteractive data={areaData} /></div> : <p>Waiting for network samples.</p>}
+            {audioData.length ? <div className="min-w-0"><AudioLatencyChart data={audioData} /></div> : <p>Audio samples appear after a student connects their microphone.</p>}
           </div>
-        </div>
+        </section>
       )}
     </div>
   );
-};
+}
 
 // Simple reusable card component
 const StatCard = ({ title, value, sub, color = "blue", progress }) => {
@@ -497,13 +322,13 @@ const StatCard = ({ title, value, sub, color = "blue", progress }) => {
   };
 
   return (
-    <div className="bg-card p-6 rounded-xl border border-border shadow-sm relative overflow-hidden">
+    <div className="bg-card p-4 sm:p-6 rounded-xl border border-border shadow-sm relative overflow-hidden">
       <div
         className={`absolute top-0 right-0 w-24 h-24 bg-gradient-to-br ${gradients[color] || gradients.blue} to-transparent rounded-bl-full`}
       />
       <h3 className="text-sm font-medium text-muted-foreground">{title}</h3>
       <div className="mt-2 flex flex-col gap-1">
-        <span className="text-4xl font-bold text-foreground">{value}</span>
+        <span className="text-2xl sm:text-4xl font-bold text-foreground">{value}</span>
         {sub && <span className="text-sm text-muted-foreground">{sub}</span>}
       </div>
       {typeof progress === "number" && (

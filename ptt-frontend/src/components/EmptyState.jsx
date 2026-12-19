@@ -8,14 +8,15 @@
  * @param {string} title - The main heading text for the empty state.
  * @param {string} message - A secondary description or instruction for the user.
  */
-export default function EmptyState({ icon: Icon, title, message }) {
+export default function EmptyState({ icon, title, message }) {
+  const Icon = icon;
   return (
-    <div className="text-center text-muted-foreground pt-10 flex flex-col items-center h-full justify-center">
-      <Icon className="w-16 h-16 text-neutral-500" />
-      <h3 className="mt-4 text-lg font-semibold text-muted-foreground">
+    <div className="flex h-full flex-col items-center justify-center gap-1 px-3 py-5 text-center text-muted-foreground">
+      <Icon className="size-10 text-muted-foreground" />
+      <h3 className="mt-2 font-semibold text-foreground">
         {title}
       </h3>
-      <p className="mt-1 text-sm text-muted-foreground/80">{message}</p>
+      <p className="text-sm text-muted-foreground">{message}</p>
     </div>
   );
 }

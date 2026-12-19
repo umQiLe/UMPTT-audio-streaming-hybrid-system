@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   X,
   ChevronLeft,
@@ -18,21 +18,18 @@ import OptionButton from "./ui/OptionButton";
  * - Support Contact Information
  *
  * Props:
- * - isOpen: Boolean controlling modal visibility.
  * - onClose: Function to close the modal.
  * - initialView: String determining the starting view ('menu', 'terms', 'privacy', 'support').
  */
-export default function InfoModal({ isOpen, onClose, initialView = "menu" }) {
+export default function InfoModal({ onClose, initialView = "menu" }) {
   const [view, setView] = useState(initialView);
 
-  // Reset view to initial state whenever the modal is opened
+  const ref = useRef(null);
   useEffect(() => {
-    if (isOpen) {
-      setView(initialView);
-    }
-  }, [isOpen, initialView]);
-
-  if (!isOpen) return null;
+    const dialog = ref.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
 
   /**
    * Determines the header title based on the current view.
@@ -202,13 +199,12 @@ export default function InfoModal({ isOpen, onClose, initialView = "menu" }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 animate-in fade-in duration-200">
-      {/* Modal Container: Matches app visual style with shadow and border */}
-      <div
-        className="bg-card w-full max-w-lg rounded-xl shadow-2xl border border-border flex flex-col relative animate-in zoom-in-95 duration-200"
-        role="dialog"
-        aria-modal="true"
-      >
+    <dialog
+      ref={ref}
+      aria-label={getHeaderTitle()}
+      onCancel={onClose}
+      className="m-auto max-h-[85dvh] w-[min(90vw,32rem)] overflow-y-auto rounded-xl border border-border bg-card text-card-foreground shadow-2xl backdrop:bg-black/50"
+    >
         {/* Modal Header: Navigation (Back) and Actions (Close) */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-border">
           <div className="flex items-center gap-2">
@@ -236,7 +232,6 @@ export default function InfoModal({ isOpen, onClose, initialView = "menu" }) {
 
         {/* Modal Body: Content Rendering */}
         <div className="p-4">{renderContent()}</div>
-      </div>
-    </div>
+    </dialog>
   );
 }

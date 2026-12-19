@@ -1,0 +1,19 @@
+# Local configuration and credentials
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*-firebase-adminsdk-*.json
+serviceAccountKey.json
+
+# Windows launcher state and local tools
+/bin/node.exe
+/bin/mkcert*.exe
+/ptt-backend/.last_ip
+/ptt-backend/temp_fw_rules.bat
+
+# Session snapshots and incomplete atomic writes
+/ptt-backend/data/sessions.json
+/ptt-backend/data/sessions-*.tmp

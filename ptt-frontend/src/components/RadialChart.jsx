@@ -1,6 +1,5 @@
 "use client";
 
-import { TrendingUp } from "lucide-react";
 import {
   Label,
   PolarGrid,
@@ -56,7 +55,7 @@ export function ChartRadialText({ totalUsers, activeUsers }) {
     <Card className="flex flex-col h-full">
       <CardHeader className="items-center pb-0">
         <CardTitle>Participation Rate</CardTitle>
-        <CardDescription>Active vs Total Users</CardDescription>
+        <CardDescription>Students who spoke among all who joined</CardDescription>
       </CardHeader>
       
       <CardContent className="flex-1 pb-0">
@@ -125,7 +124,7 @@ export function ChartRadialText({ totalUsers, activeUsers }) {
       
       <CardFooter className="flex-col gap-2 text-sm">
         <div className="text-muted-foreground leading-none">
-          Showing total users for this session
+          {activeUsers} of {totalUsers} students spoke
         </div>
       </CardFooter>
     </Card>

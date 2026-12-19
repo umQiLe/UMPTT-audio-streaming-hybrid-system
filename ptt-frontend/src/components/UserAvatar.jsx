@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { cn } from "@/lib/utils";
 
 /**
@@ -22,15 +22,10 @@ export default function UserAvatar({
   fallback,
   alt = "User avatar",
 }) {
-  const [imageError, setImageError] = useState(false);
-
-  // When the source URL changes, reset the error state to attempt loading the new image.
-  useEffect(() => {
-    setImageError(false);
-  }, [src]);
+  const [failedImage, setFailedImage] = useState(null);
 
   // If no image source is provided or if the image failed to load, render the fallback.
-  if (!src || imageError) {
+  if (!src || failedImage === src) {
     if (fallback) {
       return fallback;
     }
@@ -59,7 +54,7 @@ export default function UserAvatar({
       src={src}
       alt={alt}
       className={className}
-      onError={() => setImageError(true)}
+      onError={() => setFailedImage(src)}
     />
   );
 }

@@ -6,8 +6,10 @@ const https = require('https');
 const fs = require('fs');
 const express = require('express');
 const { WebSocketServer } = require('ws');
-const { execSync } = require('child_process');
-const url = require('url');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+const runFile = promisify(execFile);
+const createSessionApi = require('./sessionApi');
 
 const WebSocketService = require('./services/websocket');
 const { verifyClientToken } = require('./middleware/authentication');
@@ -19,7 +21,7 @@ const CERT_FILE = path.join(__dirname, '..', 'cert.pem');
 const KEY_FILE = path.join(__dirname, '..', 'key.pem');
 
 if (!fs.existsSync(CERT_FILE) || !fs.existsSync(KEY_FILE)) {
-  console.error("[ERROR] [System] Certs missing. Run setup.js first.");
+  console.error("[ERROR] HTTPS certificate or key missing. Follow the HTTPS steps in SETUP.md at the project root.");
   process.exit(1);
 }
 
@@ -31,56 +33,25 @@ app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', time: new Date() });
 });
 
-function getSSID() {
+async function getSSID() {
   try {
-    // Use PowerShell to get the Active Network Name (SSID)
-    const cmd = 'powershell -Command "(Get-NetConnectionProfile | Select-Object -ExpandProperty Name)"';
-    const output = execSync(cmd, { encoding: 'utf8' }).trim();
-
-    // Handle multiple lines if multiple adapters are active (rare but possible)
-    // We replace newlines with a slash for display
-    return output.replace(/\r\n|\n/g, ' / ') || 'Unknown';
-  } catch (e) {
-    return 'Unknown (Not connected?)';
+    // Looking up the network label must never stall live microphone controls.
+    const { stdout } = await runFile('powershell.exe', [
+      '-NoProfile', '-NonInteractive', '-Command',
+      'Get-NetConnectionProfile | Select-Object -ExpandProperty Name'
+    ], { windowsHide: true, timeout: 3000, encoding: 'utf8' });
+    return stdout.trim().replace(/\r?\n/g, ' / ') || 'Unavailable';
+  } catch {
+    return 'Unavailable';
   }
 }
 
-app.get('/api/system/info', (req, res) => {
-  res.json({
-    ip: myIP,
-    ssid: getSSID()
-  });
-});
-
-
-const statsService = require('./services/statsService');
-
-// Stats API
-app.get('/api/session/current/stats', async (req, res) => {
-  const stats = await statsService.getSessionStats();
-  if (!stats) return res.status(404).json({ error: 'No active session or stats found' });
-  res.json(stats);
-});
-
-app.get('/api/session/:sessionId/stats', async (req, res) => {
-  const stats = await statsService.getSessionStats(req.params.sessionId);
-  if (!stats) return res.status(404).json({ error: 'Session not found' });
-  res.json(stats);
-});
-
-// PDF Report API
-const reportService = require('./services/reportService');
-app.get('/api/session/:sessionId/report', async (req, res) => {
-  const stats = await statsService.getSessionStats(req.params.sessionId);
-  if (!stats) return res.status(404).send('Session not found');
-
-  try {
-    reportService.generateReport(stats, res);
-  } catch (error) {
-    console.error("[ERROR] PDF Generation failed:", error);
-    res.status(500).send("Error generating report");
-  }
-});
+app.use('/api', createSessionApi({
+  stats: require('./services/statsService'),
+  reports: require('./services/reportService'),
+  verifyUser: verifyClientToken,
+  systemInfo: async () => ({ ip: myIP, ssid: await getSSID() })
+}));
 
 const frontendBuildPath = path.join(__dirname, '..', '..', 'ptt-frontend', 'dist');
 
@@ -110,26 +81,17 @@ const server = https.createServer({
 
 // --- WEBSOCKET SERVER WITH LOGGING ---
 const wss = new WebSocketServer({
-  server: server,
+  server,
+  maxPayload: 128 * 1024,
   verifyClient: async (info, done) => {
-
-
-    const { query } = url.parse(info.req.url, true);
-    const token = query.token;
-
-    if (!token) {
-
-      return done(false, 401, 'Missing Token');
-    }
-
     try {
+      const token = new URL(info.req.url, 'https://localhost').searchParams.get('token');
+      if (!token) return done(false, 401, 'Missing Token');
       const user = await verifyClientToken(token);
       info.req.user = user;
-      // If we reach here, Success!
       return done(true);
-    } catch (error) {
-      // The error is already logged in authentication.js
-      return done(false, 403, error.message);
+    } catch {
+      return done(false, 403, 'Sign-in failed');
     }
   }
 });

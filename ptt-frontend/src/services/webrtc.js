@@ -1,25 +1,7 @@
 import { sendSocketMessage } from "./socket";
+import { captureAudio, createPeer } from "./media.js";
 
-const peers = new Map();
-let localStream = null;
-let isHostMode = false;
-
-// ICE Candidate Buffer
-const iceQueues = new Map();
-
-// Audio Context & Nodes
-let audioContext = null;
-let vadNode = null;
-let micSource = null;
-let destinationNode = null;
-let gainNode = null;
-
-let onStreamAdded = null;
-let onStreamRemoved = null;
-let onVolumeChange = null;
-
-let statsInterval = null;
-
+const HOST = "HOST_TARGET";
 const rtcConfig = {
   iceServers: [
     { urls: "stun:stun.l.google.com:19302" },
@@ -27,268 +9,401 @@ const rtcConfig = {
   ],
 };
 
-// --- REGISTER CALLBACKS ---
-export const setStreamCallbacks = (addCb, removeCb, volCb) => {
-  onStreamAdded = addCb;
-  onStreamRemoved = removeCb;
-  onVolumeChange = volCb;
+const peers = new Map();
+const iceQueues = new Map();
+let hostMode = false;
+let student = null;
+let hostContext = null;
+let statsInterval = null;
+let onStreamAdded, onStreamRemoved, onVolumeChange, getSpeaker;
+let meterLoop = null;
+
+export const setStreamCallbacks = (add, remove, volume, currentSpeaker = null) => {
+  onStreamAdded = add;
+  onStreamRemoved = remove;
+  onVolumeChange = volume;
+  getSpeaker = currentSpeaker;
 };
 
-// --- 1. CLEANUP ---
-export const closeAllConnections = () => {
+const newContext = () => new (window.AudioContext || window.webkitAudioContext)();
 
-  if (localStream) {
-    localStream.getTracks().forEach((t) => t.stop());
-    localStream = null;
+export const getAudioContext = () => {
+  if (!hostContext || hostContext.state === "closed") hostContext = newContext();
+  return hostContext;
+};
+
+function resumeContext(context) {
+  if (context.state === "suspended" || context.state === "interrupted") {
+    // Autoplay may require another gesture. Retry on the next press.
+    context.resume().catch(() => {});
   }
-  if (audioContext) {
-    audioContext.close();
-    audioContext = null;
+}
+
+function stopTracks(stream) {
+  stream?.getTracks().forEach((track) => track.stop());
+}
+
+function isCurrent(peer) {
+  return peers.get(peer.uid) === peer;
+}
+
+export const removePeer = (uid) => {
+  iceQueues.delete(uid);
+  const peer = peers.get(uid);
+  if (!peer) return;
+  peers.delete(uid);
+  peer.pc.ontrack = peer.pc.onicecandidate = null;
+  peer.stopWatching?.();
+  clearMeter(peer);
+  peer.pc.close();
+  if (meterLoop && ![...peers.values()].some((other) => other.stream)) {
+    cancelAnimationFrame(meterLoop.frame);
+    meterLoop = null;
   }
-  if (statsInterval) {
+  if (peers.size === 0) {
     clearInterval(statsInterval);
     statsInterval = null;
   }
-  peers.forEach((pc) => pc.close());
-  peers.clear();
-  iceQueues.clear();
+  if (peer.stream) onStreamRemoved?.(uid);
 };
 
-// --- 2. HOST MODE ---
+export const closeAllConnections = () => {
+  // Invalidate the attempt before releasing resources. A permission prompt can
+  // finish after the student has left, or after another session has started.
+  const previous = student;
+  student = null;
+  hostMode = false;
+  if (previous?.vad) {
+    previous.vad.port.onmessage = null;
+    previous.vad.port.close?.();
+  }
+  stopTracks(previous?.raw);
+  stopTracks(previous?.processed);
+  previous?.context?.close();
+  for (const uid of peers.keys()) removePeer(uid);
+  iceQueues.clear();
+  hostContext?.close();
+  hostContext = null;
+};
+
 export const initHostMode = () => {
   closeAllConnections();
-  isHostMode = true;
-
+  hostMode = true;
 };
 
-// --- 3. STUDENT MODE ---
-export const initStudentConnection = async (myUid) => {
-  closeAllConnections();
-  isHostMode = false;
+async function acquireMic(session) {
+  const raw = await captureAudio({
+    audio: {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: false,
+      channelCount: 1,
+      sampleRate: 48000,
+    },
+    video: false,
+  });
+  if (student !== session) return stopTracks(raw);
+  session.raw = raw;
+  // Keep the local input silent while negotiating, queued or between holds.
+  // The outgoing track is gated independently below.
+  raw.getAudioTracks().forEach((track) => { track.enabled = false; });
+}
 
+function buildAudioGraph(session) {
+  const { context, raw } = session;
+  const mic = context.createMediaStreamSource(raw);
+  const highPass = context.createBiquadFilter();
+  highPass.type = "highpass";
+  highPass.frequency.value = 150;
+  const lowPass = context.createBiquadFilter();
+  lowPass.type = "lowpass";
+  lowPass.frequency.value = 4000;
+  const gain = context.createGain();
+  gain.gain.value = 2;
+  const vad = new AudioWorkletNode(context, "vad-processor");
+  session.vad = vad;
+  const destination = context.createMediaStreamDestination();
+  session.processed = destination.stream;
+  session.processed.getAudioTracks().forEach((track) => { track.enabled = false; });
 
-  try {
-    audioContext = new (window.AudioContext || window.webkitAudioContext)();
+  mic.connect(highPass);
+  highPass.connect(lowPass);
+  lowPass.connect(gain);
+  gain.connect(vad);
+  vad.connect(destination);
+  vad.port.onmessage = ({ data }) => {
+    if (student === session) onVolumeChange?.("me", data);
+  };
+}
 
-    // Parallelize getting media and adding module
-    const [rawMicStream, _] = await Promise.all([
-      navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: false,
-          channelCount: 1,
-          sampleRate: 48000,
-        },
-        video: false,
-      }),
-      // IMPORTANT: Make sure this file exists in /public/vad-processor.js
-      audioContext.audioWorklet.addModule("/vad-processor.js")
-    ]);
+function checkSession(session) {
+  if (student !== session) throw new DOMException("Audio setup cancelled", "AbortError");
+}
 
-    // 2. Create Nodes
-    micSource = audioContext.createMediaStreamSource(rawMicStream);
-    vadNode = new AudioWorkletNode(audioContext, "vad-processor");
-    destinationNode = audioContext.createMediaStreamDestination();
+function connected(pc) {
+  // Older browsers may only expose ICE state. A working ICE path alone
+  // doesn't imply encrypted media is ready on browsers with both states.
+  if (["failed", "disconnected", "closed"].includes(pc.iceConnectionState)) return false;
+  return pc.connectionState
+    ? pc.connectionState === "connected"
+    : ["connected", "completed"].includes(pc.iceConnectionState);
+}
 
-    // Gain Node (Boost)
-    gainNode = audioContext.createGain();
-    gainNode.gain.value = 2.0;
+function waitForTransport(peer, session, onFailure) {
+  const { pc } = peer;
+  const raw = session.raw.getAudioTracks()[0];
+  return new Promise((resolve, reject) => {
+    const deadline = setTimeout(fail, 15000);
 
-    // --- FILTERS ---
-    const highPass = audioContext.createBiquadFilter();
-    highPass.type = "highpass";
-    highPass.frequency.value = 150;
-
-    const lowPass = audioContext.createBiquadFilter();
-    lowPass.type = "lowpass";
-    lowPass.frequency.value = 4000;
-
-    // 3. Connect Chain:
-    // Mic -> Filters -> GAIN (Boost) -> VAD -> WebRTC
-    micSource.connect(highPass);
-    highPass.connect(lowPass);
-    lowPass.connect(gainNode);
-    gainNode.connect(vadNode);
-    vadNode.connect(destinationNode);
-
-    // 4. Visualizer
-    vadNode.port.onmessage = (event) => {
-      // Pass volume AND threshold to the callback
-      if (onVolumeChange) {
-        onVolumeChange("me", {
-          volume: event.data.volume,
-          threshold: event.data.threshold,
-        });
+    function fail() {
+      if (student !== session || !isCurrent(peer)) return;
+      const failure = new DOMException("Audio connection unavailable", "NetworkError");
+      if (!peer.connected) {
+        reject(failure);
+        return;
       }
-    };
-
-    // 5. Setup WebRTC
-    const processedStream = destinationNode.stream;
-    processedStream.getAudioTracks()[0].enabled = false; // Start Muted
-    localStream = processedStream;
-
-    const pc = createPeerConnection("HOST_TARGET");
-    peers.set("HOST_TARGET", pc);
-    localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
-
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    sendSocketMessage("webrtc-offer", offer);
-  } catch (err) {
-    console.error("[ERROR] [Student] Audio Error:", err);
-    // Alerting here causes spam in Safari if auto-play is blocked.
-    // We re-throw so the UI can handle the "blocked" state gracefully.
-    throw err;
-  }
-};
-
-// --- 4. MIC CONTROL ---
-export const setMicState = (isActive) => {
-  if (localStream) {
-    localStream.getAudioTracks().forEach((track) => (track.enabled = isActive));
-
-    // Force Resume AudioContext (Browsers sometimes sleep it)
-    if (isActive && audioContext && audioContext.state === "suspended") {
-      audioContext.resume();
-    } else if (isActive && audioContext && audioContext.state === "running") {
-      // Sometimes just calling resume() helps even if it says running
-      audioContext.resume();
+      // A failed or interrupted hold must never come back live by itself.
+      closeAllConnections();
+      onFailure?.(failure);
     }
 
+    function check() {
+      if (student !== session || !isCurrent(peer)) return;
+      if (connected(pc)) {
+        clearTimeout(deadline);
+        raw?.removeEventListener?.("ended", fail);
+        peer.connected = true;
+        resolve();
+      } else if (peer.connected || [pc.connectionState, pc.iceConnectionState]
+        .some((state) => ["failed", "closed", "disconnected"].includes(state))) {
+        fail();
+      }
+    }
 
-    return true; // Success
+    peer.stopWatching = () => {
+      clearTimeout(deadline);
+      raw?.removeEventListener?.("ended", fail);
+      pc.onconnectionstatechange = pc.oniceconnectionstatechange = null;
+      if (!peer.connected) reject(new DOMException("Audio setup cancelled", "AbortError"));
+    };
+    pc.onconnectionstatechange = pc.oniceconnectionstatechange = check;
+    raw?.addEventListener?.("ended", fail);
+    if (!raw || raw.readyState === "ended") fail();
+    else check();
+  });
+}
+
+// The returned raw stream lets the UI observe device removal. This service
+// owns both streams. Only the initially muted, filtered track reaches WebRTC.
+export const initStudentConnection = async (_uid, { onNegotiating, onFailure } = {}) => {
+  closeAllConnections();
+  const session = {};
+  student = session;
+  try {
+    session.context = newContext();
+    // Unsupported contexts can throw synchronously here. Check before asking
+    // for a device so a failed setup never leaves an unobserved mic request.
+    await Promise.all([
+      session.context.audioWorklet.addModule("/vad-processor.js"),
+      acquireMic(session),
+    ]);
+    checkSession(session);
+    buildAudioGraph(session);
+    const peer = openPeer(HOST);
+    const { pc } = peer;
+    session.processed.getTracks().forEach((track) => pc.addTrack(track, session.processed));
+    const offer = await pc.createOffer();
+    checkSession(session);
+    await pc.setLocalDescription(offer);
+    checkSession(session);
+    if (sendSocketMessage("webrtc-offer", offer) === false) {
+      throw new Error("The classroom connection closed during audio setup.");
+    }
+    onNegotiating?.();
+    checkSession(session);
+    await waitForTransport(peer, session, onFailure);
+    checkSession(session);
+    return session.raw;
+  } catch (error) {
+    checkSession(session);
+    closeAllConnections();
+    throw error;
   }
-  console.warn("[WARN] [Student] setMicState called but localStream is null (Not Ready)");
-  return false; // Failed
 };
 
-// --- 5. PEER CONNECTION HELPER ---
-const createPeerConnection = (targetUid) => {
-  const pc = new RTCPeerConnection(rtcConfig);
+export const setMicState = (active) => {
+  if (!student?.processed) return false;
+  const peer = peers.get(HOST);
+  const tracks = student.processed.getAudioTracks();
+  const available = peer?.connected === true && connected(peer.pc)
+    && student.raw.getAudioTracks().some((track) => track.readyState !== "ended")
+    && tracks.some((track) => track.readyState !== "ended");
+  const enabled = available && Boolean(active);
+  student.raw.getAudioTracks().forEach((track) => { track.enabled = enabled; });
+  tracks.forEach((track) => { track.enabled = enabled; });
+  if (active && available) resumeContext(student.context);
+  return available;
+};
 
-  pc.onicecandidate = (event) => {
-    if (event.candidate) {
-      sendSocketMessage("webrtc-ice-candidate", {
-        candidate: event.candidate,
-        targetUid: isHostMode ? targetUid : null,
-      });
+function openPeer(uid) {
+  const pc = createPeer(rtcConfig);
+  const peer = { uid, pc, ready: false };
+  peers.set(uid, peer);
+  pc.onicecandidate = ({ candidate }) => {
+    if (candidate && isCurrent(peer)) {
+      sendSocketMessage("webrtc-ice-candidate", { candidate, targetUid: hostMode ? uid : null });
     }
   };
 
-  if (isHostMode) {
-    pc.ontrack = (event) => {
-
-      const [remoteStream] = event.streams;
-      if (onStreamAdded) onStreamAdded(targetUid, remoteStream);
-
-      // Analyze Volume (But DO NOT play to destination here, React <audio> does that)
-      monitorAudioLevel(targetUid, remoteStream);
+  if (hostMode) {
+    pc.ontrack = ({ streams }) => {
+      if (!isCurrent(peer) || !streams[0]) return;
+      clearMeter(peer);
+      peer.meterUnavailable = false;
+      peer.stream = streams[0];
+      onStreamAdded?.(uid, peer.stream);
+      if (isCurrent(peer)) monitorAudioLevel();
     };
   }
+  if (statsInterval === null) statsInterval = setInterval(reportStats, 2000);
+  return peer;
+}
 
-  // --- Start Stats Monitoring ---
-  if (!statsInterval) {
-    statsInterval = setInterval(async () => {
-      // Monitor the first active peer (usually there's only one relevant connection)
-      const activePC = peers.values().next().value;
-      if (activePC && activePC.connectionState === "connected") {
-        try {
-          const stats = await activePC.getStats();
-          let rtt = 0;
-          let jitter = 0;
+function clearMeter(peer) {
+  peer.meter?.source.disconnect();
+  peer.meter?.analyser.disconnect();
+  peer.meter = null;
+}
 
-          stats.forEach((report) => {
-            if (report.type === "candidate-pair" && report.state === "succeeded") {
-              rtt = report.currentRoundTripTime * 1000;
-            }
-            if (report.type === "inbound-rtp" && report.kind === "audio") {
-              jitter = report.jitter * 1000;
-            }
-          });
-
-          if (rtt > 0 || jitter > 0) {
-            sendSocketMessage("webrtc-stats", { rtt, jitter });
-          }
-        } catch (err) {
-          console.warn("Stats error:", err);
-        }
-      }
-    }, 2000);
-  }
-
-  return pc;
-};
-
-// --- 6. VISUALIZER ---
-let sharedAudioContext = null;
-
-export const getAudioContext = () => {
-  if (!sharedAudioContext)
-    sharedAudioContext = new (window.AudioContext ||
-      window.webkitAudioContext)();
-  return sharedAudioContext;
-};
-
-const monitorAudioLevel = (uid, stream) => {
+function sampleMeter(peer) {
+  if (peer.meterUnavailable) return;
   try {
-    const ctx = getAudioContext();
-    if (ctx.state === "suspended") ctx.resume();
-
-    const source = ctx.createMediaStreamSource(stream);
-    const analyser = ctx.createAnalyser();
-    analyser.fftSize = 64;
-    source.connect(analyser);
-
-    const dataArray = new Uint8Array(analyser.frequencyBinCount);
-
-    const checkVolume = () => {
-      if (!peers.get(uid)) return;
-      analyser.getByteFrequencyData(dataArray);
-      let sum = 0;
-      for (let i = 0; i < dataArray.length; i++) sum += dataArray[i];
-      const avg = sum / dataArray.length;
-      if (onVolumeChange) onVolumeChange(uid, avg * 2); // Boost visual
-      requestAnimationFrame(checkVolume);
-    };
-    checkVolume();
-  } catch (err) {
-    console.error(`[ERROR] [Monitor] Error:`, err);
+    if (!peer.meter) {
+      const ctx = getAudioContext();
+      resumeContext(ctx);
+      const source = ctx.createMediaStreamSource(peer.stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 64;
+      source.connect(analyser);
+      peer.meter = { source, analyser, bins: new Uint8Array(analyser.frequencyBinCount) };
+    }
+    const { analyser, bins } = peer.meter;
+    analyser.getByteFrequencyData(bins);
+    let sum = 0;
+    for (const level of bins) sum += level;
+    onVolumeChange?.(peer.uid, 2 * sum / bins.length);
+  } catch {
+    // A blocked visualizer must not interrupt the remote audio element.
+    clearMeter(peer);
+    peer.meterUnavailable = true;
+    console.warn("Audio level meter unavailable.");
   }
-};
+}
 
-// --- 7. SIGNALING HANDLER ---
+function monitorAudioLevel() {
+  if (meterLoop || typeof requestAnimationFrame !== "function") return;
+  const loop = {};
+  meterLoop = loop;
+  const sample = () => {
+    if (meterLoop !== loop) return;
+    loop.frame = requestAnimationFrame(sample);
+    const speaker = getSpeaker?.();
+    for (const peer of peers.values()) {
+      if (!peer.stream) continue;
+      if (!getSpeaker || speaker === peer.uid) sampleMeter(peer);
+      else if (peer.meter) clearMeter(peer);
+    }
+  };
+  sample();
+}
+
+function statsPeer() {
+  if (hostMode && getSpeaker) return peers.get(getSpeaker());
+  return [...peers.values()].find(({ pc }) => connected(pc));
+}
+
+async function reportStats() {
+  const peer = statsPeer();
+  if (!peer || !connected(peer.pc) || peer.sampling) return;
+  peer.sampling = true;
+  try {
+    const reports = await peer.pc.getStats();
+    if (!isCurrent(peer) || !connected(peer.pc) || statsPeer() !== peer) return;
+    const sample = {};
+    const candidates = [];
+    let selectedId;
+    reports.forEach((report) => {
+      if (report.type === "transport" && report.selectedCandidatePairId) {
+        selectedId = report.selectedCandidatePairId;
+      }
+      if (report.type === "candidate-pair" && report.state === "succeeded") {
+        candidates.push(report);
+      }
+      if (["inbound-rtp", "remote-inbound-rtp"].includes(report.type) && report.kind === "audio") {
+        const jitter = report.jitter;
+        if (Number.isFinite(jitter) && jitter >= 0 && Number.isFinite(jitter * 1000)) sample.jitter = jitter * 1000;
+      }
+    });
+    // Several paths can succeed. Don't attribute latency from an unused one.
+    const pair = selectedId
+      ? candidates.find((entry) => entry.id === selectedId)
+      : candidates.find((entry) => entry.selected)
+        ?? candidates.find((entry) => entry.nominated)
+        ?? (candidates.length === 1 ? candidates[0] : null);
+    const rtt = pair?.currentRoundTripTime;
+    if (Number.isFinite(rtt) && rtt >= 0 && Number.isFinite(rtt * 1000)) sample.rtt = rtt * 1000;
+    if (Object.keys(sample).length) sendSocketMessage("webrtc-stats", sample);
+  } catch {
+    // Some browsers stop reporting while a transport is closing.
+  } finally {
+    peer.sampling = false;
+  }
+}
+
+async function applyDescription(peer, description) {
+  await peer.pc.setRemoteDescription(description);
+  if (!isCurrent(peer)) return;
+  // Candidates may arrive before the offer, before the answer, or during
+  // setRemoteDescription. Preserve their order until the queue is empty.
+  const queued = iceQueues.get(peer.uid) || [];
+  for (const candidate of queued) {
+    await peer.pc.addIceCandidate(candidate);
+    if (!isCurrent(peer)) return;
+  }
+  iceQueues.delete(peer.uid);
+  peer.ready = true;
+}
+
 export const handleWebRTCSignal = async (type, payload, fromUid) => {
-  const pcId = isHostMode ? fromUid : "HOST_TARGET";
+  if (!hostMode && !student) return;
+  const uid = hostMode ? fromUid : HOST;
+  if (!uid || !payload) return;
 
-  if (isHostMode && type === "webrtc-offer") {
-    let pc = peers.get(pcId);
-    if (pc) pc.close();
-    pc = createPeerConnection(pcId);
-    peers.set(pcId, pc);
-
-    await pc.setRemoteDescription(new RTCSessionDescription(payload));
-    if (iceQueues.has(pcId)) {
-      for (const candidate of iceQueues.get(pcId))
-        await pc.addIceCandidate(candidate);
-      iceQueues.delete(pcId);
+  const offer = hostMode && type === "webrtc-offer";
+  if (offer && peers.has(uid)) removePeer(uid);
+  const peer = offer ? openPeer(uid) : peers.get(uid);
+  try {
+    if (type === "webrtc-ice-candidate") {
+      if (peer?.ready) {
+        await peer.pc.addIceCandidate(payload);
+      } else {
+        if (!iceQueues.has(uid)) iceQueues.set(uid, []);
+        iceQueues.get(uid).push(payload);
+      }
+    } else if (offer) {
+      await applyDescription(peer, payload);
+      if (!isCurrent(peer)) return;
+      const answer = await peer.pc.createAnswer();
+      if (!isCurrent(peer)) return;
+      await peer.pc.setLocalDescription(answer);
+      if (isCurrent(peer)) sendSocketMessage("webrtc-answer", { sdp: answer, targetUid: uid });
+    } else if (!hostMode && peer && type === "webrtc-answer") {
+      await applyDescription(peer, payload);
     }
-    const answer = await pc.createAnswer();
-    await pc.setLocalDescription(answer);
-    sendSocketMessage("webrtc-answer", { sdp: answer, targetUid: pcId });
-    return;
-  }
-
-  const pc = peers.get(pcId);
-  if (!pc) return;
-
-  if (type === "webrtc-answer")
-    await pc.setRemoteDescription(new RTCSessionDescription(payload));
-  else if (type === "webrtc-ice-candidate") {
-    if (pc.remoteDescription) await pc.addIceCandidate(payload);
-    else {
-      if (!iceQueues.has(pcId)) iceQueues.set(pcId, []);
-      iceQueues.get(pcId).push(payload);
-    }
+  } catch (error) {
+    // A replaced or departed peer can reject work that was already in flight.
+    if (peer && !isCurrent(peer)) return;
+    if (offer) removePeer(uid);
+    throw error;
   }
 };

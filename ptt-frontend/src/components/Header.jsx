@@ -48,41 +48,36 @@ export default function Header({
         }`}
       />
 
-      <header className="bg-card text-card-foreground py-3 px-5">
-        <div className="mx-auto flex flex-row items-center justify-between gap-y-4">
+      <header className="border-b border-border bg-card text-card-foreground py-2 px-3 sm:px-6">
+        <div className="mx-auto flex max-w-screen-2xl items-center justify-between gap-2">
           {/* Brand Logo */}
           <div className="flex items-center">
-            <UMPTTLogo className="h-12 w-auto" />
+            <UMPTTLogo className="h-9 w-auto sm:h-12" />
           </div>
 
           {/* Navigation Tabs (Lecturer Only) */}
           {role === "lecturer" && (
-            <div className="flex flex-col sm:flex-row items-center gap-y-3 gap-x-18 text-lg">
+            <nav aria-label="Lecturer" className="flex items-center gap-4 text-sm font-medium sm:gap-10 sm:text-base">
               <NavLink to="/" className={navLinkClassName}>
                 Dashboard
               </NavLink>
               <NavLink to="/statistics" className={navLinkClassName}>
                 Statistics
               </NavLink>
-            </div>
+            </nav>
           )}
 
           {/* User Profile Section */}
           <Popover open={isOpen} onOpenChange={setIsOpen}>
             <PopoverTrigger asChild>
-              <div className="relative z-50 flex items-center gap-x-6 text-md cursor-pointer">
+              <button type="button" aria-label="Profile and settings" className="relative z-50 rounded-full focus-visible:ring-2">
                 <UserAvatar
                   src={user?.photoURL}
                   name={user?.displayName}
                   email={user?.email}
                   className="h-10 w-10 rounded-full"
-                  fallback={
-                    !user?.photoURL ? (
-                      <div className="hover:text-primary">Profile</div>
-                    ) : null
-                  }
                 />
-              </div>
+              </button>
             </PopoverTrigger>
 
             {/* Profile Dropdown Menu */}

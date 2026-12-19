@@ -1,141 +1,67 @@
-import { Mic, MicOff, Volume, Volume1, Volume2, VolumeX } from "lucide-react";
+import { useState } from "react";
+import { Mic, MicOff, Pause, Volume1, Volume2, VolumeX } from "lucide-react";
 import UserAvatar from "./UserAvatar";
 import SpeakingIndicator from "./ui/SpeakingIndicator";
 
-/**
- * CurrentSpeakerCard Component
- *
- * Displays the currently active speaker in a prominent card.
- * Features:
- * - Shows the speaker's avatar, name, and email.
- * - Visualizes real-time audio levels.
- * - Provides volume control for the lecturer to adjust output.
- * - Allows the lecturer to forcibly release the current speaker's turn.
- * - Shows a placeholder state when no one is speaking.
- */
 export default function CurrentSpeakerCard({
-  speaker,
-  audioLevel,
-  onForceRelease,
-  volume = 1,
-  setVolume = () => {},
+  speaker, audioLevel, onForceRelease, volume, setVolume, paused,
 }) {
-  /**
-   * Determines which volume icon to display based on the current volume level.
-   * Returns: Icon component (VolumeX, Volume, Volume1, or Volume2).
-   */
-  const getVolumeIcon = () => {
-    if (volume === 0)
-      return <VolumeX className="w-4 h-4 text-muted-foreground" />;
-    if (volume < 0.33)
-      return <Volume className="w-4 h-4 text-muted-foreground" />;
-    if (volume < 0.66)
-      return <Volume1 className="w-4 h-4 text-muted-foreground" />;
-    return <Volume2 className="w-4 h-4 text-muted-foreground" />;
-  };
+  const [lastVolume, setLastVolume] = useState(1);
+  const VolumeIcon = volume === 0 ? VolumeX : volume < 0.5 ? Volume1 : Volume2;
+  const EmptyIcon = paused ? Pause : Mic;
+  const displayName = speaker?.name || speaker?.email?.split("@")[0] || "Student";
 
-  /**
-   * Toggles mute/unmute when the volume icon is clicked.
-   * If currently muted (0), restores to full volume (1).
-   * Otherwise, mutes audio (0).
-   */
-  const handleVolumeIconClick = () => {
-    if (volume === 0) {
-      setVolume(1);
-    } else {
+  function toggleMute() {
+    if (volume) {
+      setLastVolume(volume);
       setVolume(0);
+    } else {
+      setVolume(lastVolume);
     }
-  };
+  }
 
   return (
-    <div
-      className={`flex flex-col justify-center items-center text-center p-6 rounded-2xl h-full min-h-[350px] ${
-        speaker
-          ? "bg-ptt-active/10 border-2 border-ptt-active"
-          : "bg-card border border-border"
-      }`}
-    >
-      <h3 className="text-lg font-medium text-muted-foreground mb-4">
-        CURRENT SPEAKER
-      </h3>
-      
-      {/* Conditional Render: Active Speaker vs. Idle State */}
-      {speaker ? (
-        <>
-          {/* Avatar with Ripple Effect based on Audio Level */}
-          <SpeakingIndicator isSpeaking={!!speaker} audioLevel={audioLevel}>
-            <UserAvatar
-              src={speaker.picture}
-              name={speaker.name}
-              email={speaker.email}
-              className="w-28 h-28 rounded-full object-cover border-4 border-white dark:border-gray-700 shadow-md bg-green-500 text-white text-5xl"
-            />
-          </SpeakingIndicator>
-          
-          <h2 className="text-3xl font-bold mt-4 text-card-foreground">
-            {speaker.name || speaker.email.split("@")[0]}
-          </h2>
-          <p className="text-muted-foreground">{speaker.email}</p>
-
-          {/* Real-time Audio Level Visualizer Bar */}
-          <div className="w-60 h-2 bg-muted rounded-full my-5 overflow-hidden">
-            <div
-              className="h-full bg-ptt-active transition-all duration-100"
-              style={{ width: `${audioLevel}%` }}
-            />
-          </div>
-
-          {/* Volume Control Slider & Mute Toggle */}
-          <div className="flex items-center gap-3 mb-5 w-60">
-            <button
-              onClick={handleVolumeIconClick}
-              className="hover:bg-muted p-1 rounded-full transition-colors"
-              title={volume === 0 ? "Unmute" : "Mute"}
-            >
-              {getVolumeIcon()}
+    <section className="flex min-h-80 min-w-0 flex-col items-center rounded-2xl border border-border bg-card p-5 text-center shadow-sm">
+      <h2 className="text-base font-semibold">Current speaker</h2>
+      <div className="flex w-full flex-1 flex-col items-center justify-center py-6">
+        {speaker ? (
+          <>
+            <SpeakingIndicator isSpeaking={audioLevel > 1} audioLevel={audioLevel}>
+              <UserAvatar
+                src={speaker.picture}
+                name={displayName}
+                className="size-24 rounded-full border-4 border-background bg-ptt-active text-4xl text-slate-950 shadow-sm"
+              />
+            </SpeakingIndicator>
+            <h3 aria-live="polite" className="mt-4 max-w-full break-words text-2xl font-semibold">{displayName}</h3>
+            {speaker.email && <p className="max-w-full break-all text-sm text-muted-foreground">{speaker.email}</p>}
+            <div className="mt-4 h-2 w-full max-w-60 overflow-hidden rounded-full bg-muted" aria-hidden>
+              <div className="h-full bg-ptt-active transition-[width] duration-100" style={{ width: `${audioLevel}%` }} />
+            </div>
+            <button type="button" onClick={onForceRelease} className="mt-5 flex min-h-11 items-center gap-2 rounded-lg bg-primary px-4 font-medium text-background">
+              <MicOff size={18} /> Release floor
             </button>
-            <input
-              type="range"
-              min="0"
-              max="1"
-              step="0.01"
-              value={volume}
-              onChange={(e) => setVolume(parseFloat(e.target.value))}
-              style={{
-                // Dynamic gradient background for the slider track
-                background: `linear-gradient(to right, var(--primary) ${
-                  volume * 100
-                }%, var(--muted) ${volume * 100}%)`,
-              }}
-              className="flex-1 h-1.5 rounded-lg appearance-none cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-primary hover:[&::-webkit-slider-thumb]:bg-primary/80"
-            />
-            <span className="text-sm font-medium text-muted-foreground w-9 text-right">
-              {Math.round(volume * 100)}%
-            </span>
-          </div>
+          </>
+        ) : (
+          <>
+            <div className={`mb-5 rounded-full p-6 ${paused ? "bg-muted text-muted-foreground" : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"}`}>
+              <EmptyIcon size={42} strokeWidth={1.7} />
+            </div>
+            <h3 className="text-xl font-semibold">{paused ? "Session paused" : "No one is speaking"}</h3>
+            <p className="mt-2 max-w-64 text-sm leading-6 text-muted-foreground">
+              {paused ? "Resume the session to accept requests." : "The first student to request an open floor gets the mic. Grant waiting requests from the list."}
+            </p>
+          </>
+        )}
+      </div>
 
-          {/* Force Release Action for Lecturer */}
-          <button
-            onClick={onForceRelease}
-            className="flex items-center gap-2 px-4 py-2 bg-amber-500 text-white rounded-lg hover:bg-amber-600 transition-colors"
-          >
-            <MicOff className="w-4 h-4" />
-            <span>Force Release</span>
-          </button>
-        </>
-      ) : (
-        /* Empty State */
-        <div className="text-center">
-          <Mic className="w-16 h-16 text-neutral-500 mx-auto" />
-          <p className="mt-4 text-muted-foreground font-medium">
-            No one is speaking
-          </p>
-          <p className="mt-2 text-sm text-muted-foreground/80">
-            Students can tap the microphone button on their device to take the
-            floor.
-          </p>
-        </div>
-      )}
-    </div>
+      <div className="flex w-full max-w-72 items-center gap-2">
+        <button type="button" onClick={toggleMute} className="rounded-full p-2 hover:bg-muted" aria-label={volume === 0 ? "Unmute speaker" : "Mute speaker"}>
+          <VolumeIcon size={18} />
+        </button>
+        <input type="range" aria-label="Speaker volume" min="0" max="1" step="0.01" value={volume} onChange={(event) => setVolume(event.target.valueAsNumber)} className="h-5 min-w-0 flex-1 accent-primary" />
+        <span className="w-11 text-right text-sm text-muted-foreground tabular-nums">{Math.round(volume * 100)}%</span>
+      </div>
+    </section>
   );
 }

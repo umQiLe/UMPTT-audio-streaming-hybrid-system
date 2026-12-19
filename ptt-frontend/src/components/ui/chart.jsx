@@ -53,7 +53,7 @@ function ChartContainer({ id, className, children, config, ...props }) {
         {...props}
       >
         <ChartStyle id={chartId} config={config} />
-        <RechartsPrimitive.ResponsiveContainer>
+        <RechartsPrimitive.ResponsiveContainer initialDimension={{ width: 280, height: 250 }}>
           {children}
         </RechartsPrimitive.ResponsiveContainer>
       </div>

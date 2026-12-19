@@ -11,6 +11,7 @@ import {
 import { logout } from "../services/firebase";
 import ThemeSwitch from "./ThemeSwitch";
 import OptionButton from "./ui/OptionButton";
+import { readPreference, savePreference, resetPreferences } from "../lib/preferences";
 
 /**
  * ProfileMenuContent Component
@@ -32,13 +33,13 @@ export default function ProfileMenuContent({
   
   // Initialize sound setting from local storage, default to true if not set
   const [soundEnabled, setSoundEnabled] = useState(
-    localStorage.getItem("lecturer_sound_enabled") !== "false"
+    () => readPreference("lecturer_sound_enabled") !== "false"
   );
 
   const toggleSound = () => {
     const newValue = !soundEnabled;
     setSoundEnabled(newValue);
-    localStorage.setItem("lecturer_sound_enabled", newValue);
+    savePreference("lecturer_sound_enabled", newValue);
   };
 
   // Container styling: full width to adapt to the parent popover/modal context
@@ -103,6 +104,7 @@ export default function ProfileMenuContent({
         {/* Navigation Header */}
         <div className="flex items-center gap-2 px-1 pb-3 mb-2 border-b border-border">
           <button
+            aria-label="Back to profile"
             onClick={() => setView("main")}
             className="p-1 rounded-md hover:bg-accent text-muted-foreground transition-colors"
           >
@@ -143,10 +145,11 @@ export default function ProfileMenuContent({
               </div>
               <button
                 onClick={toggleSound}
-                className={`w-[55px] h-6 rounded-full relative focus:outline-none ${
+                className={`w-[55px] h-6 rounded-full relative focus-visible:ring-2 focus-visible:ring-ring ${
                   soundEnabled ? "bg-primary/70" : "bg-primary/25"
                 }`}
                 aria-label="Toggle Sound"
+                aria-pressed={soundEnabled}
               >
                 <span
                   className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-all duration-200 shadow-sm ${
@@ -168,10 +171,11 @@ export default function ProfileMenuContent({
               </div>
               <button
                 onClick={toggleMascot}
-                className={`w-[55px] h-6 rounded-full relative focus:outline-none ${
+                className={`w-[55px] h-6 rounded-full relative focus-visible:ring-2 focus-visible:ring-ring ${
                   showMascot ? "bg-primary/70" : "bg-primary/25"
                 }`}
                 aria-label="Toggle Mascot"
+                aria-pressed={showMascot}
               >
                 <span
                   className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-all duration-200 shadow-sm ${
@@ -186,7 +190,7 @@ export default function ProfileMenuContent({
           <div className="flex items-center justify-between">
             <div className="pr-2 flex-1">
               <h3 className="text-sm font-semibold text-foreground">Data</h3>
-              <p className="text-xs text-muted-foreground">Clear cache</p>
+              <p className="text-xs text-muted-foreground">Reset preferences</p>
             </div>
             <button
               onClick={() => setView("confirmClearCache")}
@@ -209,6 +213,7 @@ export default function ProfileMenuContent({
         {/* Navigation Header */}
         <div className="flex items-center gap-2 px-1 pb-3 mb-2 border-b border-border">
           <button
+            aria-label="Back to profile"
             onClick={() => setView("main")}
             className="p-1 rounded-md hover:bg-accent text-muted-foreground transition-colors"
           >
@@ -252,12 +257,13 @@ export default function ProfileMenuContent({
         {/* Navigation Header */}
         <div className="flex items-center gap-2 px-1 pb-2 mb-2 border-b border-border">
           <button
+            aria-label="Back to settings"
             onClick={() => setView("settings")}
             className="p-1 rounded-md hover:bg-accent text-muted-foreground transition-colors"
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
-          <h2 className="text-lg font-bold text-foreground">Clear Cache</h2>
+          <h2 className="text-lg font-bold text-foreground">Reset preferences</h2>
         </div>
         
         {/* Confirmation Content */}
@@ -267,7 +273,7 @@ export default function ProfileMenuContent({
             Are you sure?
           </h3>
           <p className="text-xs text-muted-foreground mt-1 mb-4">
-            This will clear all site data from your browser and reload the page.
+            This restores the theme, notification and assistant defaults on this device.
           </p>
           <div className="flex gap-2">
             <button
@@ -278,12 +284,12 @@ export default function ProfileMenuContent({
             </button>
             <button
               onClick={() => {
-                localStorage.clear();
+                resetPreferences();
                 window.location.reload();
               }}
               className="flex-1 h-9 rounded-md bg-warning text-text text-xs font-medium hover:bg-destructive/90 transition-colors"
             >
-              Confirm & Clear
+              Reset preferences
             </button>
           </div>
         </div>

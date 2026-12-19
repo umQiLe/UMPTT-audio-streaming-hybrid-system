@@ -1,33 +1,4 @@
-/*
-Connection Management:
-- Handles connecting to the WebSocket server (connectSocket),
-  registering the user as a host (register-as-host),
-  and initializing WebRTC host mode (initHostMode).
-
-State Management: Maintains the state for:
-- speaker: The current active speaker.
-- participants: List of connected students.
-- requestQueue: List of students waiting to speak.
-- remoteStreams & audioLevels: WebRTC audio streams and volume levels for visualization.
-- bannedList: Users kicked from the session.
-- connectionStatus: Connection health (Live, Disconnected, etc.).
-
-Event Handling:
-- Listens for WebSocket messages
-  (e.g., system-student-request, system-speaker-update)
-  and updates the state accordingly.
-
-Notifications:
-- Triggers UI toasts (sonner) and plays a subtle sound when students request to speak.
-
-Actions:
-- Exports functions for lecturer actions like handleKick (ban user),
-  handleRemoveRequest (deny speak request), handleUnban, and handleForceRelease (mute current speaker).
-
-This hook allows the LecturerLayout (and its children) to remain focused on UI rendering while this hook handles the complex real-time logic.
-*/
-
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import {
   connectSocket,
   sendSocketMessage,
@@ -38,15 +9,17 @@ import {
   handleWebRTCSignal,
   closeAllConnections,
   setStreamCallbacks,
+  removePeer,
 } from "../services/webrtc";
-import { toast } from "sonner"; // Import Sonner for toast notifications
+import { toast } from "sonner";
+import { readPreference } from "../lib/preferences";
 
 // --- Helper: Notification Sound ---
 // Plays a subtle "ding" sound using the Web Audio API to notify the lecturer of events (e.g., student requests).
 const playNotificationSound = () => {
   // Respect user preference for sound
   const soundEnabled =
-    localStorage.getItem("lecturer_sound_enabled") !== "false";
+    readPreference("lecturer_sound_enabled") !== "false";
   if (!soundEnabled) return;
 
   try {
@@ -78,207 +51,181 @@ const playNotificationSound = () => {
     setTimeout(() => {
       ctx.close().catch(() => {});
     }, 600);
-  } catch (e) {
+  } catch {
     // Silently fail if autoplay policy blocks the sound
   }
 };
 
-/**
- * Custom hook to manage the lecturer's session state, including socket connection,
- * WebRTC streams, participant lists, and administrative actions.
- *
- * @param {object} user - The authenticated user object (Firebase).
- * @returns {object} - Session state and action handlers.
- */
+const initialRoom = {
+  speaker: null,
+  lanIP: null,
+  participants: [],
+  requestQueue: [],
+  bannedList: [],
+  status: "connecting",
+  error: "",
+  sessionStartTime: null,
+};
+
 export function useLecturerSession(user) {
-  // --- State Management ---
-  const [speaker, setSpeaker] = useState(null);
-  const [lanIP, setLanIP] = useState(null);
+  const [room, setRoom] = useState(initialRoom);
+  const [attempt, setAttempt] = useState(0);
   const [remoteStreams, setRemoteStreams] = useState({});
-  const [audioLevels, setAudioLevels] = useState({});
-  const [participants, setParticipants] = useState([]);
-  const [requestQueue, setRequestQueue] = useState([]);
-  const [bannedList, setBannedList] = useState([]);
-  const [isConnected, setIsConnected] = useState(false);
-  const [connectionStatus, setConnectionStatus] = useState("Connecting...");
-  const [kickingUid, setKickingUid] = useState(null); // ID of user currently being kicked (for UI feedback)
-  const [sessionStartTime, setSessionStartTime] = useState(null);
+  const [audioLevel, setAudioLevel] = useState(0);
 
-  // --- Socket & WebRTC Connection Logic ---
   useEffect(() => {
-    if (!user) return;
+    let disposed = false;
+    let registrationSent = false;
+    let acknowledged = false;
+    let live = false;
+    let speakingUid = null;
+    let members = new Set();
+    const patch = (values) => setRoom((prev) => ({ ...prev, ...values }));
 
-    // Register callbacks for WebRTC stream events (add, remove, audio level update)
+    function dispose() {
+      disposed = true;
+      clearTimeout(timeout);
+      setStreamCallbacks(null, null, null, null);
+      closeSocket();
+      closeAllConnections();
+    }
+
+    function fail(error) {
+      if (disposed) return;
+      dispose();
+      setRoom({ ...initialRoom, status: "offline", error });
+      setRemoteStreams({});
+      setAudioLevel(0);
+    }
+
+    const timeout = setTimeout(() => fail("The classroom took too long to respond."), 10000);
+
     setStreamCallbacks(
-      (uid, stream) => setRemoteStreams((prev) => ({ ...prev, [uid]: stream })),
-      (uid) =>
+      (uid, stream) => {
+        if (!disposed && live && members.has(uid)) {
+          setRemoteStreams((prev) => ({ ...prev, [uid]: stream }));
+        }
+      },
+      (uid) => {
+        if (disposed) return;
+        if (uid === speakingUid) setAudioLevel(0);
         setRemoteStreams((prev) => {
           const next = { ...prev };
           delete next[uid];
           return next;
-        }),
-      (uid, level) => setAudioLevels((prev) => ({ ...prev, [uid]: level })),
+        });
+      },
+      (uid, level) => {
+        if (!disposed && live && members.has(uid) && speakingUid === uid) {
+          setAudioLevel(Math.min(100, Math.max(0, Math.round(level * 100 / 255))));
+        }
+      },
+      () => speakingUid,
     );
 
-    // Authenticate and connect via WebSocket
-    user.getIdToken().then((token) => {
-      connectSocket(
-        token,
-        (message) => {
-          setIsConnected(true);
-          setConnectionStatus("Live");
-
-          // Handle incoming socket messages
-          switch (message.type) {
-            case "system-welcome":
-              if (message.payload.serverIP) setLanIP(message.payload.serverIP);
-              // Register this client as the host/lecturer
-              sendSocketMessage("register-as-host");
-              sendSocketMessage("register-as-host"); // Redundant call kept for existing protocol consistency
-              initHostMode();
-              break;
-
-            case "system-student-request":
-              // Notification for student speaking request
-              const studentName = message.payload.name || message.payload.email;
-              toast.info(`${studentName} requested to speak`, {
-                duration: 4000,
-                icon: "✋",
-              });
-              playNotificationSound();
-              break;
-
-            case "system-request-queue":
-              setRequestQueue(message.payload.queue || []);
-              break;
-
-            case "system-speaker-update":
-              setSpeaker(message.payload.speaker);
-              break;
-
-            case "system-participant-list":
-              setParticipants(message.payload.participants || []);
-              break;
-
-            case "system-banned-list":
-              setBannedList(message.payload.bannedList || []);
-              break;
-
-            case "webrtc-offer":
-            case "webrtc-answer":
-            case "webrtc-ice-candidate":
-              handleWebRTCSignal(message.type, message.payload, message.from);
-              break;
-
-            case "system-error":
-              toast.error(`Error: ${message.payload}`);
-              break;
+    const receive = ({ type, payload, from }) => {
+      if (disposed) return;
+      switch (type) {
+        case "system-welcome":
+          if (registrationSent) break;
+          registrationSent = true;
+          initHostMode();
+          patch({ lanIP: payload.serverIP });
+          if (!sendSocketMessage("register-as-host")) fail("Could not register this classroom. Please reconnect.");
+          break;
+        case "system-session-status": {
+          // The initial greeting precedes host registration. Wait for the
+          // server's acknowledgement before exposing moderation controls.
+          if (!registrationSent) break;
+          acknowledged = true;
+          live = payload.active === true;
+          clearTimeout(timeout);
+          if (!payload.active) {
+            initHostMode();
+            speakingUid = null;
+            setAudioLevel(0);
+            setRemoteStreams({});
           }
-        },
-        // On Disconnect
-        () => {
-          setIsConnected(false);
-          setConnectionStatus("Disconnected");
-        },
-        // On Connect
-        () => {
-          setIsConnected(true);
-          setConnectionStatus("Live");
-        },
-        // On Error
-        (error) => {
-          console.error("Lecturer socket error:", error);
-          setConnectionStatus("Connection Error");
-        },
-      );
-    });
-
-    // Cleanup on unmount: close connections
-    return () => {
-      closeAllConnections();
-      closeSocket();
-    };
-  }, [user]);
-
-  // --- Session Timer Logic ---
-  // Tracks when the session started (connected) to potentially display duration.
-  useEffect(() => {
-    if (isConnected && !sessionStartTime) {
-      setSessionStartTime(Date.now());
-    } else if (!isConnected && sessionStartTime) {
-      setSessionStartTime(null);
-    }
-  }, [isConnected, sessionStartTime]);
-
-  // --- Connection Timeout Logic ---
-  // Warns the user if the connection takes too long to establish.
-  useEffect(() => {
-    let timer;
-    if (!isConnected) {
-      timer = setTimeout(() => {
-        setConnectionStatus("Connection timed out. Please refresh.");
-      }, 10000);
-    }
-    return () => clearTimeout(timer);
-  }, [isConnected]);
-
-  // --- Audio Stream Cleanup Logic ---
-  // Ensures we don't hold onto streams for participants who have left.
-  useEffect(() => {
-    setRemoteStreams((prev) => {
-      const next = { ...prev };
-      let changed = false;
-      const currentUids = new Set(participants.map((p) => p.uid));
-      Object.keys(next).forEach((uid) => {
-        if (!currentUids.has(uid)) {
-          delete next[uid];
-          changed = true;
+          const startedAt = Date.parse(payload.startedAt);
+          const now = Date.now();
+          setRoom((prev) => ({
+            ...prev,
+            status: payload.active ? "live" : "paused",
+            sessionStartTime: Number.isFinite(startedAt) ? startedAt : prev.sessionStartTime ?? now,
+            ...(!payload.active && { speaker: null, requestQueue: [] }),
+          }));
+          break;
         }
-      });
-      return changed ? next : prev;
-    });
-  }, [participants]);
+        case "system-student-request":
+          if (!live) break;
+          toast.info(`${payload.name || payload.email || "A student"} requested to speak`);
+          playNotificationSound();
+          break;
+        case "system-request-queue":
+          patch({ requestQueue: live ? payload.queue ?? [] : [] });
+          break;
+        case "system-speaker-update":
+          if (!live) break;
+          speakingUid = payload.speaker?.uid ?? null;
+          setAudioLevel(0);
+          patch({ speaker: payload.speaker ?? null });
+          break;
+        case "system-participant-list": {
+          const participants = payload.participants ?? [];
+          const next = new Set(participants.map((p) => p.uid));
+          members.forEach((uid) => {
+            if (!next.has(uid)) removePeer(uid);
+          });
+          members = next;
+          patch({ participants });
+          break;
+        }
+        case "system-banned-list":
+          patch({ bannedList: payload.bannedList ?? [] });
+          break;
+        case "webrtc-offer":
+        case "webrtc-ice-candidate":
+          if (!live || !members.has(from)) break;
+          handleWebRTCSignal(type, payload, from).catch(() => {
+            if (!disposed) toast.error("Audio connection failed. Ask the student to reconnect.");
+          });
+          break;
+        case "system-error":
+          if (acknowledged) toast.error(payload);
+          else fail(payload);
+          break;
+      }
+    };
 
-  // --- Administrative Actions ---
+    user.getIdToken().then((proof) => {
+      if (!disposed) connectSocket(proof, receive, () => fail("Connection lost. Rejoin to continue."));
+    }).catch(() => fail("Could not connect. Check your sign-in and try again."));
 
-  // Kick a user from the session
-  const handleKick = useCallback((uid) => {
-    setKickingUid(uid);
-    sendSocketMessage("admin-kick-user", { uid });
-    // Reset local kicking state after a brief delay for UI feedback
-    setTimeout(() => setKickingUid(null), 1000);
-  }, []);
+    return dispose;
+  }, [user, attempt]);
 
-  // Remove a student's request to speak
-  const handleRemoveRequest = useCallback((uid) => {
-    sendSocketMessage("admin-remove-request", { uid });
-  }, []);
-
-  // Unban a previously kicked user
-  const handleUnban = useCallback((uid) => {
-    sendSocketMessage("admin-unkick-user", { uid });
-  }, []);
-
-  // Forcefully end the current speaker's turn
-  const handleForceRelease = useCallback(() => {
-    sendSocketMessage("admin-release-floor");
-  }, []);
+  const isConnected = room.status === "live" || room.status === "paused";
+  const send = (type, payload) => {
+    if (!isConnected || !sendSocketMessage(type, payload)) {
+      toast.error("Disconnected. Rejoin before changing the classroom.");
+    }
+  };
 
   return {
-    speaker,
-    lanIP,
-    remoteStreams,
-    audioLevels,
-    participants,
-    requestQueue,
-    bannedList,
+    ...room,
     isConnected,
-    connectionStatus,
-    kickingUid,
-    sessionStartTime,
-    handleKick,
-    handleRemoveRequest,
-    handleUnban,
-    handleForceRelease,
+    isActive: room.status === "live",
+    remoteStreams,
+    audioLevel,
+    reconnect() {
+      setRoom(initialRoom);
+      setAttempt((n) => n + 1);
+    },
+    handleKick: (uid) => send("admin-kick-user", { uid }),
+    handleRemoveRequest: (uid) => send("admin-remove-request", { uid }),
+    handleGrant: (uid) => send("admin-grant-floor", { uid }),
+    handleUnban: (uid) => send("admin-unkick-user", { uid }),
+    handleToggle: () => send("admin-toggle-session", { active: room.status === "paused" }),
+    handleForceRelease: () => send("admin-release-floor"),
   };
 }

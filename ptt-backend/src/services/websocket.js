@@ -1,532 +1,401 @@
+const defaultStats = require('./statsService');
 
-const statsService = require('./statsService');
+const STAFF_DOMAINS = new Set(['um.edu.my', 'gmail.com']);
+const STUDENT_DOMAINS = new Set(['siswa.um.edu.my', 'siswa-old.um.edu.my']);
+const HEARTBEAT_MS = 15_000;
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const validUid = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 128;
+
+// The caller supplies the verified server-side identity. Neither a socket
+// message nor a client-provided role is an authority for room permissions.
+function roleOf(user) {
+  if (user?.email_verified === false || user?.emailVerified === false) return null;
+  if (typeof user?.email !== 'string') return null;
+  const email = user.email.trim().toLowerCase();
+  const match = email.match(/^([^\s@]+)@([^\s@]+)$/);
+  if (!match || match[1].startsWith('.') || match[1].endsWith('.') || match[1].includes('..')) return null;
+  if (STAFF_DOMAINS.has(match[2])) return 'lecturer';
+  if (STUDENT_DOMAINS.has(match[2])) return 'student';
+  return null;
+}
+
+function isLecturer(user) {
+  return roleOf(user) === 'lecturer';
+}
+
+function roomProfile(user) {
+  const email = user.email.trim().toLowerCase();
+  return {
+    uid: user.uid,
+    email,
+    name: typeof user.name === 'string' && user.name.trim() ? user.name.trim() : email.split('@')[0],
+    picture: typeof user.picture === 'string' ? user.picture : undefined
+  };
+}
 
 class WebSocketService {
-  constructor(wss, serverIP) {
+  constructor(wss, serverIP, stats = defaultStats) {
     this.wss = wss;
     this.serverIP = serverIP;
-    this.clients = new Map(); // Map<ws, uid>
-    this.speaker = null;
-    this.speakQueue = [];
-    this.requestQueue = []; // Array of ws clients
+    this.stats = stats;
+    this.clients = new Map();
     this.hostWs = null;
-    this.isSessionActive = false;
-
-    this.bannedUids = new Map(); // Map<uid, userObject>
-    this.lastSpeakTimeMap = new Map(); // Map<uid, timestamp>
-    this.shutdownTimer = null; // System shutdown timer
-
-
-  }
-
-  send(ws, data) {
-    if (ws && ws.readyState === ws.OPEN) {
-      ws.send(JSON.stringify(data));
+    this.speaker = null;
+    this.isSpeaking = false;
+    this.requestQueue = [];
+    this.bannedUids = new Map();
+    this.paused = false;
+    this.awaitingResume = new Set();
+    this.sessionId = null;
+    this.awaitingPong = new WeakSet();
+    // Browser WebSocket stacks answer protocol pings even when a background
+    // tab throttles its JavaScript timers. Detect a silent Wi-Fi drop from
+    // this end too, so an unreachable speaker cannot keep the floor forever.
+    if (wss.once) {
+      const heartbeat = setInterval(() => this.checkConnections(), HEARTBEAT_MS);
+      heartbeat.unref?.();
+      wss.once('close', () => clearInterval(heartbeat));
     }
   }
 
-  broadcast(data) {
-    this.wss.clients.forEach(client => {
-      if (client.readyState === client.OPEN) {
-        this.send(client, data);
+  checkConnections() {
+    for (const ws of this.clients.keys()) {
+      if (this.awaitingPong.has(ws) || ws.readyState !== ws.OPEN) {
+        this.handleDisconnect(ws);
+        ws.terminate();
+        continue;
       }
-    });
+      this.awaitingPong.add(ws);
+      ws.ping();
+    }
+  }
+
+  get isSessionActive() {
+    return this.hostWs !== null && !this.paused;
+  }
+
+  send(ws, data) {
+    if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(data));
+  }
+
+  broadcast(data) {
+    // Only admitted clients belong to this room.
+    for (const client of this.clients.keys()) this.send(client, data);
+  }
+
+  sessionStatus() {
+    const startedAt = this.hostWs ? this.stats.getSessionStart() : null;
+    return { type: 'system-session-status', payload: { active: this.isSessionActive, startedAt } };
+  }
+
+  speakerUpdate() {
+    if (!this.speaker) return { type: 'system-speaker-update', payload: { speaker: null } };
+    const { uid, name, picture } = this.speaker.user;
+    return { type: 'system-speaker-update', payload: { speaker: { uid, name, picture } } };
   }
 
   broadcastSpeakerUpdate() {
-    const speakerInfo = this.speaker ? this.speaker.user : null;
-    this.broadcast({
-      type: 'system-speaker-update',
-      payload: { speaker: speakerInfo }
-    });
+    this.broadcast(this.speakerUpdate());
   }
 
   broadcastParticipantList() {
     if (!this.hostWs) return;
-
-    // Convert Map entries to array of user objects
-    const participants = [];
-    for (const [ws, uid] of this.clients.entries()) {
-      if (ws.user && ws !== this.hostWs) {
-        participants.push({
-          uid: ws.user.uid,
-          email: ws.user.email,
-          name: ws.user.name,
-          picture: ws.user.picture
-        });
-      }
-    }
-
-    this.send(this.hostWs, {
-      type: 'system-participant-list',
-      payload: { participants }
-    });
+    const participants = [...this.clients.keys()]
+      .filter(client => client !== this.hostWs)
+      .map(client => client.user);
+    this.send(this.hostWs, { type: 'system-participant-list', payload: { participants } });
   }
 
   broadcastRequestQueue() {
     if (!this.hostWs) return;
-
-    const queue = this.requestQueue.map(ws => ({
-      uid: ws.user.uid,
-      name: ws.user.name,
-      email: ws.user.email,
-      picture: ws.user.picture
-    }));
-
-    this.send(this.hostWs, {
-      type: 'system-request-queue',
-      payload: { queue }
-    });
-
+    const queue = this.requestQueue.map(client => client.user);
+    this.send(this.hostWs, { type: 'system-request-queue', payload: { queue } });
   }
 
-  // Helper to find a WebSocket client by their User ID
+  broadcastBannedList() {
+    this.send(this.hostWs, {
+      type: 'system-banned-list',
+      payload: { bannedList: [...this.bannedUids.values()] }
+    });
+  }
+
   findClientByUid(uid) {
-    for (const [client, clientUid] of this.clients.entries()) {
-      if (clientUid === uid && client.readyState === client.OPEN) {
-        return client;
-      }
+    for (const [client, clientUid] of this.clients) {
+      if (clientUid === uid && client.readyState === client.OPEN) return client;
     }
     return null;
   }
 
   handleConnection(ws, user) {
-    // 1. Check if Banned
-    if (this.bannedUids.has(user.uid)) {
-      console.warn(`[WARN] [Blocked] Banned/Kicked user tried to rejoin: ${user.email}`);
-      this.send(ws, { type: 'system-error', payload: 'You have been kicked from this session.' });
+    const reject = message => {
+      this.send(ws, { type: 'system-error', payload: message });
       ws.close();
-      return;
-    }
+    };
+    const role = roleOf(user);
+    if (!role || !validUid(user.uid)) return reject('A valid university or lecturer account is required.');
+    if (this.bannedUids.has(user.uid)) return reject('You have been kicked from this session.');
 
-    // 2. Check for Duplicates (Force Single Session)
-    const existingClient = this.findClientByUid(user.uid);
-    if (existingClient) {
-
-      existingClient.close();
-      this.clients.delete(existingClient);
-    }
-
-    // 3. Single Lecturer Constraint
-    const isLecturer = user.email.endsWith('@um.edu.my') || user.email.endsWith('@gmail.com');
-    if (isLecturer) {
-      // Check if ANY other client is a lecturer
-      for (const [client, uid] of this.clients.entries()) {
-        const clientUser = client.user;
-        if (clientUser && (clientUser.email.endsWith('@um.edu.my') || clientUser.email.endsWith('@gmail.com'))) {
-          console.warn(`[WARN] [Blocked] Second lecturer attempted to join: ${user.email}`);
-          this.send(ws, { type: 'system-error', payload: 'A lecturer is already in the session. Only one lecturer is allowed.' });
-          ws.close();
-          return;
-        }
+    for (const [client, uid] of this.clients) {
+      if (uid === user.uid) {
+        if (client === ws) return;
+        // Remove the old membership first. Its eventual close event must not
+        // tear down the replacement connection or clear its microphone.
+        this.handleDisconnect(client);
+        client.close();
+      } else if (role === 'lecturer' && isLecturer(client.user)) {
+        return reject('A lecturer is already in the session. Only one lecturer is allowed.');
       }
     }
 
-    ws.user = user;
+    ws.user = roomProfile(user);
     this.clients.set(ws, user.uid);
-
-
-    // Listen immediately
-    ws.on('message', (message) => this.handleMessage(ws, message));
+    ws.on('pong', () => this.awaitingPong.delete(ws));
+    ws.on('message', message => this.handleMessage(ws, message));
     ws.on('close', () => this.handleDisconnect(ws));
-    ws.on('error', (error) => console.error(`[ERROR] [Error] ${user.email}:`, error));
+    ws.on('error', () => this.handleDisconnect(ws));
 
-    this.send(ws, {
-      type: 'system-session-status',
-      payload: { active: this.isSessionActive }
-    });
-
-    this.send(ws, {
-      type: 'system-welcome',
-      payload: { user, serverIP: this.serverIP }
-    });
-
-    const currentSpeaker = this.speaker ? this.speaker.user : null;
-    this.send(ws, { type: 'system-speaker-update', payload: { speaker: currentSpeaker } });
-
-    // Update Host with new list
+    this.send(ws, this.sessionStatus());
+    this.send(ws, { type: 'system-welcome', payload: { user: ws.user, serverIP: this.serverIP } });
+    this.send(ws, this.speakerUpdate());
+    if (role === 'student' && this.hostWs) this.stats.addUser(ws.user);
     this.broadcastParticipantList();
-
-    // Re-send queue if reconnecting host
-    if (ws === this.hostWs) {
-      this.broadcastRequestQueue();
-    }
-
-    // [Stats] Log User Join
-    if (!isLecturer) { // Only log students
-      statsService.addUser(user);
-    }
   }
 
+  registerHost(ws) {
+    if (!isLecturer(ws.user) || (this.hostWs && this.hostWs !== ws)) {
+      this.send(ws, { type: 'system-error', payload: 'Only the lecturer can host this session.' });
+      return;
+    }
+    if (this.hostWs !== ws) {
+      const id = this.stats.startOrResumeSession(ws.user.uid);
+      if (this.sessionId !== id) {
+        this.paused = false;
+        this.bannedUids.clear();
+        // Only sockets from the previous class need to rejoin. Detach them
+        // before assigning the new host or publishing any attendance data.
+        for (const student of this.awaitingResume) {
+          this.clients.delete(student);
+          this.send(student, {
+            type: 'system-error',
+            payload: 'The previous class has ended. Please rejoin to enter the new session.'
+          });
+          student.close();
+        }
+      }
+      this.awaitingResume.clear();
+      this.sessionId = id;
+      this.hostWs = ws;
+      for (const client of this.clients.keys()) {
+        if (client !== ws) this.stats.addUser(client.user);
+      }
+      this.broadcast(this.sessionStatus());
+    } else {
+      // Repeated registration is a state refresh, not a request to unpause.
+      this.send(ws, this.sessionStatus());
+    }
+    this.broadcastParticipantList();
+    this.broadcastRequestQueue();
+    this.broadcastBannedList();
+  }
 
-  // ** Signaling Handler **
+  setActive(active) {
+    if (!this.hostWs || typeof active !== 'boolean' || active === this.isSessionActive) return;
+    this.paused = !active;
+    if (this.paused) this.clearFloor();
+    this.broadcast(this.sessionStatus());
+  }
+
+  clearFloor() {
+    this.handleReleaseFloor(this.speaker);
+    for (const client of this.requestQueue) {
+      this.stats.logEvent('REQUEST_CANCELLED', client.user.uid);
+      this.send(client, { type: 'system-request-cancelled' });
+    }
+    this.requestQueue = [];
+    this.broadcastRequestQueue();
+  }
+
   handleMessage(ws, message) {
+    if (!this.clients.has(ws) || ws.readyState !== ws.OPEN) return;
     let parsed;
     try {
       parsed = JSON.parse(message);
-    } catch (e) { return; }
-
+    } catch {
+      return;
+    }
+    if (!isObject(parsed) || typeof parsed.type !== 'string') return;
     const { type, payload } = parsed;
+    if (type === 'ping') return this.send(ws, { type: 'pong' });
+    if (type === 'register-as-host') return this.registerHost(ws);
+    if (type.startsWith('admin-')) {
+      if (ws === this.hostWs) this.handleAdmin(type, payload);
+      return;
+    }
+    if (!this.isSessionActive || !this.hostWs) {
+      if (type === 'request-to-speak') {
+        this.send(ws, this.sessionStatus());
+      }
+      return;
+    }
+    if (type === 'latency-update') {
+      if (isObject(payload)) this.stats.addLatencySample(ws.user.uid, payload.rtt);
+      return;
+    }
+    if (type === 'webrtc-stats') {
+      if (isObject(payload)) this.stats.addWebRTCSample(ws.user.uid, payload);
+      return;
+    }
+    if (type.startsWith('webrtc-')) return this.relaySignal(ws, type, payload);
+    if (ws === this.hostWs) return;
 
     switch (type) {
-      case 'register-as-host':
-        // Cancel Shutdown if reconnecting
-        if (this.shutdownTimer) {
-
-          clearTimeout(this.shutdownTimer);
-          this.shutdownTimer = null;
-        }
-
-        this.hostWs = ws;
-        this.isSessionActive = true;
-
-
-        // [Stats] Start or Resume Session (Prevents data wipe on refresh)
-        if (ws.user && ws.user.uid) {
-          statsService.startOrResumeSession(ws.user.uid);
-
-          // Backfill existing connected students into the new session stats
-          // Otherwise they speak but don't count as "Users" in the report
-          for (const [client, uid] of this.clients.entries()) {
-            if (client !== ws && client.user) {
-              // Ensure we respect the role check (don't add other potential admins/hosts if any)
-              // Using the same logic as handleConnection
-              const isClientLecturer = client.user.email.endsWith('@um.edu.my') || client.user.email.endsWith('@gmail.com');
-              if (!isClientLecturer) {
-                statsService.addUser(client.user);
-              }
-            }
-          }
-        }
-        this.broadcast({ type: 'system-session-status', payload: { active: true } });
-        this.broadcastParticipantList();
-        this.broadcastRequestQueue();
-        break;
-
-      case 'speaking-started':
-        if (this.speaker === ws) {
-          statsService.logEvent('SPEAK_PULSE', ws.user.uid);
-        }
-        break;
-
       case 'request-to-speak':
-        if (!this.isSessionActive) return;
-        // [Stats] Log Request
-        statsService.logEvent('REQUEST_TO_SPEAK', ws.user.uid);
         this.handleRequestToSpeak(ws);
         break;
-
       case 'cancel-request':
         this.handleCancelRequest(ws);
         break;
-
+      case 'speaking-started':
+        if (this.speaker === ws && !this.isSpeaking) {
+          this.isSpeaking = true;
+          this.stats.logEvent('SPEAK_PULSE', ws.user.uid);
+        }
+        break;
       case 'finished-speaking':
         this.handleFinishedSpeaking(ws);
         break;
-
       case 'release-floor':
         this.handleReleaseFloor(ws);
         break;
+    }
+  }
 
+  handleAdmin(type, payload) {
+    if (type === 'admin-release-floor') return this.handleReleaseFloor(this.speaker);
+    if (!isObject(payload)) return;
+    if (type === 'admin-toggle-session') return this.setActive(payload.active);
+    if (!validUid(payload.uid) || payload.uid === this.hostWs.user.uid) return;
+    switch (type) {
       case 'admin-kick-user':
-        if (ws === this.hostWs) {
-          this.handleAdminKick(payload.uid);
-        }
+        this.handleAdminKick(payload.uid);
         break;
-
-      case 'admin-remove-request':
-        if (ws === this.hostWs) {
-          this.handleAdminRemoveRequest(payload.uid);
-        }
-        break;
-
-      case 'admin-toggle-session':
-        if (ws === this.hostWs) {
-          this.isSessionActive = payload.active;
-          this.broadcast({ type: 'system-session-status', payload: { active: this.isSessionActive } });
-
-        }
-        break;
-
-      case 'admin-release-floor':
-        if (ws === this.hostWs) {
-
-          if (this.speaker) {
-            this.lastSpeakTimeMap.set(this.speaker.user.uid, Date.now()); // Apply cooldown
-          }
-          this.speaker = null;
-          this.broadcastSpeakerUpdate();
-        }
-        break;
-
       case 'admin-unkick-user':
-        if (ws === this.hostWs) {
-
-          if (this.bannedUids.has(payload.uid)) {
-            this.bannedUids.delete(payload.uid);
-            this.broadcastBannedList();
-          }
-        }
+        if (this.bannedUids.delete(payload.uid)) this.broadcastBannedList();
         break;
-
+      case 'admin-remove-request':
+        this.handleAdminRemoveRequest(payload.uid);
+        break;
       case 'admin-grant-floor':
-        if (ws === this.hostWs) {
-          const targetUid = payload.uid;
-          const targetClient = this.findClientByUid(targetUid);
-          if (targetClient) {
-            // Force release current speaker if any
-            this.speaker = targetClient;
-            this.send(targetClient, { type: 'system-speak-granted' });
-            this.broadcastSpeakerUpdate();
-          }
-        }
+        // A cancellation can arrive while the lecturer is clicking Grant.
+        this.grantMic(this.requestQueue.find(client => client.user.uid === payload.uid));
         break;
+    }
+  }
 
-      // --- WEBRTC SIGNALING ---
-
-      case 'webrtc-offer':
-        // Student -> Host
-        if (this.hostWs) {
-
-          this.send(this.hostWs, {
-            type: 'webrtc-offer',
-            payload: payload,
-            from: ws.user.uid
-          });
-        } else {
-          console.warn(`[WARN] [WebRTC] Dropped OFFER from ${ws.user.email} - No Host`);
-        }
-        break;
-
-      case 'webrtc-answer':
-        // Host -> Specific Student
-        if (ws === this.hostWs && payload.targetUid) {
-          const targetClient = this.findClientByUid(payload.targetUid);
-          if (targetClient) {
-
-            this.send(targetClient, {
-              type: 'webrtc-answer',
-              payload: payload.sdp
-            });
-          } else {
-            console.warn(`[WARN] [WebRTC] Dropped ANSWER - Target ${payload.targetUid} not found`);
-          }
-        }
-        break;
-
-      case 'webrtc-ice-candidate':
-        // A. Host -> Specific Student
-        if (ws === this.hostWs && payload.targetUid) {
-          const targetClient = this.findClientByUid(payload.targetUid);
-          if (targetClient) {
-            this.send(targetClient, {
-              type: 'webrtc-ice-candidate',
-              payload: payload.candidate
-            });
-          }
-        }
-        // B. Student -> Host
-        else if (this.hostWs) {
-          this.send(this.hostWs, {
-            type: 'webrtc-ice-candidate',
-
-            payload: payload.candidate,
-            from: ws.user.uid
-          });
-        }
-        break;
-      // --- LATENCY MON ---
-      case 'ping':
-        this.send(ws, { type: 'pong' });
-        break;
-
-      case 'latency-update':
-        if (ws.user && ws.user.uid) {
-          statsService.addLatencySample(ws.user.uid, payload.rtt);
-        }
-        break;
-
-      case 'webrtc-stats':
-        if (ws.user && ws.user.uid) {
-          // payload: { rtt, jitter, packetLoss }
-          statsService.addWebRTCSample(ws.user.uid, payload);
-        }
-        break;
-
+  relaySignal(ws, type, payload) {
+    if (!isObject(payload)) return;
+    if (ws === this.hostWs) {
+      if (!validUid(payload.targetUid)) return;
+      const target = this.findClientByUid(payload.targetUid);
+      if (!target || target === ws) return;
+      if (type === 'webrtc-answer' && isObject(payload.sdp)) {
+        this.send(target, { type, payload: payload.sdp });
+      } else if (type === 'webrtc-ice-candidate' && isObject(payload.candidate)) {
+        this.send(target, { type, payload: payload.candidate });
+      }
+    } else if (type === 'webrtc-offer' && typeof payload.sdp === 'string') {
+      this.send(this.hostWs, { type, payload, from: ws.user.uid });
+    } else if (type === 'webrtc-ice-candidate' && isObject(payload.candidate)) {
+      this.send(this.hostWs, { type, payload: payload.candidate, from: ws.user.uid });
     }
   }
 
   handleDisconnect(ws) {
-    if (!ws.user) return;
+    if (!this.clients.delete(ws)) return;
     if (ws === this.hostWs) {
-      console.error("[ERROR] [Host] Host disconnected!");
       this.hostWs = null;
-      this.isSessionActive = false; // Optional: Reset session
-      this.broadcast({ type: 'system-session-status', payload: { active: false } });
-      statsService.endSession();
-
-      // Auto-Shutdown Trigger
-
-      if (this.shutdownTimer) clearTimeout(this.shutdownTimer);
-      this.shutdownTimer = setTimeout(() => {
-
-        process.exit(0);
-      }, 10000);
+      this.awaitingResume = new Set(this.clients.keys());
+      this.clearFloor();
+      this.stats.endSession();
+      this.broadcast(this.sessionStatus());
+      return;
     }
-    this.clients.delete(ws);
-    // Auto-release floor on disconnect
-    if (this.speaker === ws) {
-
-      this.lastSpeakTimeMap.set(ws.user.uid, Date.now()); // Record timestamp
-      this.speaker = null;
-      this.broadcastSpeakerUpdate();
-    }
-    // Remove from request queue
-    if (this.requestQueue.includes(ws)) {
-      this.requestQueue = this.requestQueue.filter(c => c !== ws);
-      this.broadcastRequestQueue();
-    }
-    this.speakQueue = this.speakQueue.filter(client => client !== ws);
-    this.broadcastParticipantList(); // Update host
+    this.awaitingResume.delete(ws);
+    this.handleReleaseFloor(ws);
+    this.handleCancelRequest(ws);
+    this.broadcastParticipantList();
   }
 
   handleRequestToSpeak(ws) {
-    if (!this.hostWs) {
-      this.send(ws, { type: 'system-error', payload: 'Lecturer disconnected.' });
-      return;
-    }
+    if (this.speaker === ws) return this.send(ws, { type: 'system-speak-granted' });
+    if (this.requestQueue.includes(ws)) return this.send(ws, { type: 'system-request-acknowledged' });
 
-    // Concurrent Speaker Check
-    if (this.speaker === null) {
-      this.grantMic(ws);
-    } else if (this.speaker === ws) {
-      this.send(ws, { type: 'system-speak-granted' });
-      statsService.logEvent('SPEAK_PULSE', ws.user.uid);
-    } else {
-      // Floor is busy, add to queue
-      if (!this.requestQueue.includes(ws)) {
-        this.requestQueue.push(ws);
-        this.broadcastRequestQueue();
-        this.send(ws, { type: 'system-request-acknowledged' });
-      }
-
-      // Notify the Host (Legacy toast, but queue update is primary now)
-      if (this.hostWs) {
-        this.send(this.hostWs, {
-          type: 'system-student-request',
-          payload: {
-            uid: ws.user.uid,
-            name: ws.user.name,
-            email: ws.user.email
-          }
-        });
-      }
-    }
+    this.stats.logEvent('REQUEST_TO_SPEAK', ws.user.uid);
+    // Once someone is waiting, the lecturer controls the handoff.
+    if (!this.speaker && this.requestQueue.length === 0) return this.grantMic(ws);
+    this.requestQueue.push(ws);
+    this.broadcastRequestQueue();
+    this.send(ws, { type: 'system-request-acknowledged' });
+    const { uid, name, email } = ws.user;
+    this.send(this.hostWs, { type: 'system-student-request', payload: { uid, name, email } });
   }
 
-  handleCancelRequest(ws) {
-    if (this.requestQueue.includes(ws)) {
-      this.requestQueue = this.requestQueue.filter(c => c !== ws);
-      this.broadcastRequestQueue();
-      this.send(ws, { type: 'system-request-cancelled' });
+  handleCancelRequest(ws, removed = false) {
+    const index = this.requestQueue.indexOf(ws);
+    if (index === -1) return;
+    this.requestQueue.splice(index, 1);
+    this.stats.logEvent(removed ? 'REQUEST_REMOVED' : 'REQUEST_CANCELLED', ws.user.uid);
+    this.broadcastRequestQueue();
+    if (this.clients.has(ws)) {
+      this.send(ws, { type: removed ? 'system-request-removed' : 'system-request-cancelled' });
     }
   }
 
   handleAdminRemoveRequest(uid) {
-    const client = this.findClientByUid(uid);
-    if (client) {
-      this.requestQueue = this.requestQueue.filter(c => c !== client);
-      this.broadcastRequestQueue();
-      this.send(client, { type: 'system-request-removed' });
-    } else {
-      // Just in case they are not found but in queue (stale state)
-      // Clean up queue
-      this.requestQueue = this.requestQueue.filter(c => c.user.uid !== uid);
-      this.broadcastRequestQueue();
-    }
+    const client = this.requestQueue.find(ws => ws.user.uid === uid);
+    if (client) this.handleCancelRequest(client, true);
   }
 
-  handleReleaseFloor(ws) {
-    if (this.speaker === ws) {
-
-      this.lastSpeakTimeMap.set(ws.user.uid, Date.now());
-
-      // [Stats] Log Floor Released
-      statsService.logEvent('FLOOR_RELEASED', ws.user.uid);
-
-      // Console Log for Demo
-
-
-      this.speaker = null;
-      this.broadcastSpeakerUpdate();
-    }
+  handleReleaseFloor(ws, announce = true) {
+    if (!ws || this.speaker !== ws) return;
+    this.stats.logEvent('FLOOR_RELEASED', ws.user.uid);
+    this.speaker = null;
+    this.isSpeaking = false;
+    if (announce) this.broadcastSpeakerUpdate();
   }
 
   grantMic(ws) {
+    if (!this.isSessionActive || !ws || ws.readyState !== ws.OPEN || !this.clients.has(ws) || ws === this.hostWs) return;
+    if (this.speaker === ws) return this.send(ws, { type: 'system-speak-granted' });
+    this.handleReleaseFloor(this.speaker, false);
     this.speaker = ws;
-    // Remove from queue if they get the mic
-    if (this.requestQueue.includes(ws)) {
-      this.requestQueue = this.requestQueue.filter(c => c !== ws);
+    const index = this.requestQueue.indexOf(ws);
+    if (index !== -1) {
+      this.requestQueue.splice(index, 1);
       this.broadcastRequestQueue();
     }
-
+    this.stats.logEvent('SPEAK_GRANTED', ws.user.uid);
     this.send(ws, { type: 'system-speak-granted' });
-
-    // [Stats] Log Granted
-    statsService.logEvent('SPEAK_GRANTED', ws.user.uid);
-
     this.broadcastSpeakerUpdate();
   }
 
   handleFinishedSpeaking(ws) {
-    // does NOT release the floor. 
-    if (this.speaker === ws) {
-
-      // [Stats] Log Finished Speaking
-      statsService.logEvent('SPEAK_FINISHED', ws.user.uid);
-    }
+    // A student can release the talk button and keep the floor.
+    if (this.speaker !== ws || !this.isSpeaking) return;
+    this.isSpeaking = false;
+    this.stats.logEvent('SPEAK_FINISHED', ws.user.uid);
   }
 
-  handleAdminKick(targetUid) {
-    const targetClient = this.findClientByUid(targetUid);
-
-    // Add to Ban List (Store Info)
-    if (targetClient && targetClient.user) {
-      this.bannedUids.set(targetUid, {
-        uid: targetClient.user.uid,
-        name: targetClient.user.name,
-        email: targetClient.user.email,
-        picture: targetClient.user.picture
-      });
-    }
-
+  handleAdminKick(uid) {
+    const client = this.findClientByUid(uid);
+    if (!client || client === this.hostWs) return;
+    this.bannedUids.set(uid, client.user);
     this.broadcastBannedList();
-
-    if (targetClient) {
-
-      this.send(targetClient, { type: 'system-error', payload: 'You have been kicked by the lecturer.' });
-
-      // Force cleanup if they were speaking
-      if (this.speaker === targetClient) {
-        this.speaker = null;
-        this.broadcastSpeakerUpdate();
-      }
-
-      targetClient.close();
-    }
+    this.send(client, { type: 'system-error', payload: 'You have been kicked by the lecturer.' });
+    this.handleDisconnect(client);
+    client.close();
   }
-
-  broadcastBannedList() {
-    if (!this.hostWs) return;
-    const bannedList = Array.from(this.bannedUids.values());
-    this.send(this.hostWs, {
-      type: 'system-banned-list',
-      payload: { bannedList }
-    });
-  }
-
-
-
 }
 
+WebSocketService.isLecturer = isLecturer;
 module.exports = WebSocketService;

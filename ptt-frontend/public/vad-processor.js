@@ -1,4 +1,3 @@
-
 class VadProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
@@ -24,16 +23,19 @@ class VadProcessor extends AudioWorkletProcessor {
     this.envelope = 0.0;         // Audio State (0.0 to 1.0) - For Soft Gating
 
     this.alpha = 0.05;           // Adaptation rate
+    this.nextMeterTime = 0;
   }
 
-  process(inputs, outputs, parameters) {
-    const input = inputs[0];
-    const output = outputs[0];
-
-    if (!input || !input.length) return true;
-
-    const inputChannel = input[0];
-    const outputChannel = output[0];
+  process(inputs, outputs) {
+    const inputChannel = inputs[0]?.[0];
+    const outputChannel = outputs[0]?.[0];
+    if (!outputChannel) return true;
+    if (!inputChannel?.length) {
+      outputChannel.fill(0);
+      this.isOpen = false;
+      this.holdCounter = this.envelope = this.prevVolume = 0;
+      return true;
+    }
 
     // 1. Calculate RMS Volume (Root Mean Square)
     let sum = 0;
@@ -73,7 +75,7 @@ class VadProcessor extends AudioWorkletProcessor {
 
     // Safety: Never go below absolute minimum
     const openThreshold = Math.max(this.minThreshold, baseThreshold);
-    const sustainThreshold = openThreshold * this.hysteresis; 
+    const sustainThreshold = openThreshold * this.hysteresis;
 
     if (this.isOpen) {
       // To stay open, need to be above the lower 'sustainThreshold'
@@ -111,14 +113,14 @@ class VadProcessor extends AudioWorkletProcessor {
 
     // 6. APPLY ENVELOPE
     for (let i = 0; i < outputChannel.length; i++) {
-      outputChannel[i] = inputChannel[i] * this.envelope;
+      outputChannel[i] = (inputChannel[i] ?? 0) * this.envelope;
     }
 
-    // 7. SEND DEBUG DATA
-    // Send threshold used based on state (Open vs Closed) for accurate visual
+    // 7. Keep the meter responsive without posting on adjacent audio blocks.
     const displayThreshold = this.isOpen ? sustainThreshold : openThreshold;
 
-    if (currentTime % 0.05 < 0.003) {
+    if (currentTime >= this.nextMeterTime) {
+      this.nextMeterTime = currentTime + 0.05;
       this.port.postMessage({
         volume: currentRms,
         threshold: displayThreshold,

@@ -1,92 +1,77 @@
-import fs from 'fs';
-import path from 'path';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+// @vitest-environment node
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// 1. Mock the AudioWorkletProcessor Environment
-class MockAudioWorkletProcessor {
-    constructor() {
-        this.port = { postMessage: vi.fn() };
-    }
-}
-global.AudioWorkletProcessor = MockAudioWorkletProcessor;
-global.currentTime = 0; // Mock Web Audio API global time
+// The browser loads this standalone worklet outside the main JS context.
+const source = readFileSync(new URL("../../public/vad-processor.js", import.meta.url), "utf8");
 
-// 2. Capture the class when registerProcessor is called
-let RegisteredClass = null;
-global.registerProcessor = vi.fn((name, cls) => {
-    RegisteredClass = cls;
-});
+describe("voice activity worklet", () => {
+  let processor;
+  let scope;
 
-// 3. Load and Execute the REAL script file
-const scriptPath = path.resolve(__dirname, '../../public/vad-processor.js');
-const scriptContent = fs.readFileSync(scriptPath, 'utf8');
-
-// This 'eval' executes the script in this scope, forcing it to use our mocks
-// and trigger our 'registerProcessor' implementation.
-eval(scriptContent);
-
-// 4. Use the captured class for testing
-const VadProcessor = RegisteredClass;
-
-// --- TESTS ---
-
-describe('VAD Processor Algorithm', () => {
-    let vad;
-    let inputBuffer;
-    let outputBuffer;
-
-    // Helper to create a buffer filled with value
-    const createBuffer = (val, length = 128) => {
-        const arr = new Float32Array(length).fill(val);
-        return [[arr]]; // Channel 0
+  beforeEach(() => {
+    scope = {
+      currentTime: 0,
+      AudioWorkletProcessor: class {
+        port = { postMessage: vi.fn() };
+      },
+      registerProcessor(name, Processor) {
+        expect(name).toBe("vad-processor");
+        processor = new Processor();
+      },
     };
+    runInNewContext(source, scope, { filename: "vad-processor.js" });
+  });
 
-    beforeEach(() => {
-        vad = new VadProcessor();
-        inputBuffer = [new Float32Array(128)];
-        outputBuffer = [new Float32Array(128)];
-    });
+  function processBlock(level) {
+    // Both audio arrays are indexed by port, channel, then sample.
+    const input = [[new Float32Array(128).fill(level)]];
+    const output = [[new Float32Array(128).fill(1)]];
+    processor.process(input, output);
+    return output[0][0];
+  }
 
-    it('should stay closed on silence (RMS < minThreshold)', () => {
-        const silentInput = createBuffer(0.001); // Very quiet
-        vad.process(silentInput, outputBuffer);
-        expect(vad.isOpen).toBe(false);
-    });
+  it("mutes quiet input, then fades a sudden voice in without clipping the block", () => {
+    expect(processBlock(0.001).every((sample) => sample === 0)).toBe(true);
+    const onset = processBlock(0.2);
+    expect(onset[0]).toBeCloseTo(0.04);
+    expect(onset[127]).toBeCloseTo(0.04);
+    for (let i = 0; i < 4; i++) processBlock(0.2);
+    expect(processBlock(-0.2)[0]).toBeCloseTo(-0.2);
+  });
 
-    it('should open on sudden loud noise (> threshold)', () => {
-        // First establish silence
-        vad.process(createBuffer(0.001), outputBuffer);
+  it("holds through a pause and smoothly silences the output after the hold expires", () => {
+    for (let i = 0; i < 5; i++) processBlock(0.2);
+    for (let i = 0; i < processor.holdTime; i++) processBlock(0.001);
+    expect(processor.isOpen).toBe(true);
+    const release = processBlock(0.001);
+    expect(processor.isOpen).toBe(false);
+    expect(release[0]).toBeCloseTo(0.0008, 6);
+    for (let i = 0; i < 6; i++) processBlock(0.001);
+    expect(processBlock(0.001)[0]).toBe(0);
+  });
 
-        // Sudden loud noise
-        const loudInput = createBuffer(0.2);
-        vad.process(loudInput, outputBuffer);
+  it("clears a disconnected input instead of replaying samples or holding the gate open", () => {
+    processBlock(0.2);
+    const output = [[new Float32Array(128).fill(1)]];
+    expect(processor.process([[]], output)).toBe(true);
+    expect(output[0][0].every((value) => value === 0)).toBe(true);
+    expect(processBlock(0.001)[0]).toBe(0);
+    expect(processor.process([], [])).toBe(true);
+  });
 
-        expect(vad.isOpen).toBe(true);
-        expect(vad.holdCounter).toBe(vad.holdTime);
-    });
-
-    it('should hold open for holdTime after signal drops', () => {
-        // Open it first
-        vad.process(createBuffer(0.001), outputBuffer);
-        vad.process(createBuffer(0.2), outputBuffer);
-        expect(vad.isOpen).toBe(true);
-
-        // Now silence
-        const silentInput = createBuffer(0.001);
-
-        // Process one block, should still be open due to hold
-        vad.process(silentInput, outputBuffer);
-        expect(vad.isOpen).toBe(true);
-        expect(vad.holdCounter).toBe(vad.holdTime - 1);
-
-        // Fast forward almost to end
-        vad.holdCounter = 1;
-        vad.process(silentInput, outputBuffer);
-        expect(vad.isOpen).toBe(true);
-        expect(vad.holdCounter).toBe(0);
-
-        // Next one closes it
-        vad.process(silentInput, outputBuffer);
-        expect(vad.isOpen).toBe(false);
-    });
+  it("reports RMS, threshold and gate state at most once per 50 ms", () => {
+    processBlock(0.001);
+    scope.currentTime = 128 / 48000;
+    processBlock(0.2);
+    expect(processor.port.postMessage).toHaveBeenCalledOnce();
+    scope.currentTime = 0.05;
+    processBlock(0.2);
+    expect(processor.port.postMessage).toHaveBeenCalledTimes(2);
+    const [reading] = processor.port.postMessage.mock.calls[1];
+    expect(reading.volume).toBeCloseTo(0.2);
+    expect(reading.threshold).toBeGreaterThan(0);
+    expect(reading.isOpen).toBe(true);
+  });
 });

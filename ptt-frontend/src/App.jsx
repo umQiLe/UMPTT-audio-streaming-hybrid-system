@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Routes, Route } from "react-router-dom";
+import { Navigate, Routes, Route } from "react-router-dom";
 import { auth, logout } from "./services/firebase";
 import { onAuthStateChanged } from "firebase/auth";
 import LoginPage from "./components/LoginPage";
@@ -13,13 +13,16 @@ import { Toaster } from "sonner";
 
 import Logo from "./assets/UMPTT Logo";
 
+import { classroomRole } from "./lib/classroomRole";
+import { readPreference, savePreference } from "./lib/preferences";
+
 function App() {
   const [user, setUser] = useState(null);
-  const [role, setRole] = useState(null);
+  const role = classroomRole(user);
   const [loading, setLoading] = useState(true);
 
   const [isDark, setIsDark] = useState(() => {
-    const savedTheme = localStorage.getItem("theme");
+    const savedTheme = readPreference("theme");
     if (savedTheme) {
       return savedTheme === "dark";
     }
@@ -30,11 +33,8 @@ function App() {
   });
 
   const toggleTheme = () => {
-    setIsDark((prevIsDark) => {
-      const newIsDark = !prevIsDark;
-      localStorage.setItem("theme", newIsDark ? "dark" : "light");
-      return newIsDark;
-    });
+    savePreference("theme", isDark ? "light" : "dark");
+    setIsDark(!isDark);
   };
 
   useEffect(() => {
@@ -48,23 +48,6 @@ function App() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
-      if (currentUser && currentUser.email) {
-        if (
-          currentUser.email.endsWith("@siswa.um.edu.my") ||
-          currentUser.email.endsWith("@siswa-old.um.edu.my")
-        ) {
-          setRole("student");
-        } else if (
-          currentUser.email.endsWith("@um.edu.my") ||
-          currentUser.email.endsWith("@gmail.com")
-        ) {
-          setRole("lecturer");
-        } else {
-          setRole("unauthorized");
-        }
-      } else {
-        setRole(null);
-      }
       setLoading(false);
     });
     return () => unsubscribe();
@@ -97,7 +80,7 @@ function App() {
     return (
       <div className="flex flex-col items-center justify-center h-screen bg-red-100 text-red-700">
         <h2 className="text-2xl font-bold">Access Denied</h2>
-        <p>Your email ({user.email}) is not authorized.</p>
+        <p>This account cannot join the classroom.</p>
         <button
           onClick={() => logout()}
           className="mt-4 px-4 py-2 bg-red-500 text-white rounded-md"
@@ -113,6 +96,7 @@ function App() {
       <Toaster />
       {role === "student" ? (
         <StudentView
+          key={user.uid}
           user={user}
           isDark={isDark}
           toggleTheme={toggleTheme}
@@ -126,13 +110,12 @@ function App() {
             toggleTheme={toggleTheme}
             role={role}
           />
-          <main className="flex flex-grow">
+          <main className="flex flex-grow min-w-0">
             <Routes>
-              <Route element={<LecturerLayout user={user} />}>
+              <Route element={<LecturerLayout key={user.uid} user={user} />}>
                 <Route path="/" element={<LecturerView />} />
-                <Route path="/profile" element={<div>Profile Page</div>} />
                 <Route path="/statistics" element={<StatisticsPage />} />
-                <Route path="/settings" element={<div>Settings Page</div>} />
+                <Route path="*" element={<Navigate to="/" replace />} />
               </Route>
             </Routes>
           </main>

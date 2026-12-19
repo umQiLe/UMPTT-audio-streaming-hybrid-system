@@ -1,75 +1,74 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Outlet } from "react-router-dom";
+import { Volume2 } from "lucide-react";
 import { useLecturerSession } from "../hooks/useLecturerSession";
 
-export default function LecturerLayout({ user }) {
-  // Manage session state and WebRTC connections via custom hook
-  const sessionData = useLecturerSession(user);
+function SpeakerAudio({ stream, volume }) {
+  const ref = useRef(null);
+  const [blocked, setBlocked] = useState(false);
 
-  // Local state for global volume control and autoplay blocking detection
-  const [volume, setVolume] = useState(1);
-  const [isAudioBlocked, setIsAudioBlocked] = useState(false);
+  useEffect(() => {
+    ref.current.volume = volume;
+  }, [volume]);
 
-  // Attempt to resume audio playback if the browser blocked autoplay
-  const handleResumeAudio = () => {
-    const audios = document.querySelectorAll("audio");
-    audios.forEach((a) => {
-      a.play().catch((e) => console.error("Audio playback still blocked:", e));
-    });
-    setIsAudioBlocked(false);
-  };
+  useEffect(() => {
+    const audio = ref.current;
+    let current = true;
+    audio.srcObject = stream;
+    const interrupted = () => {
+      if (current && audio.srcObject === stream) setBlocked(true);
+    };
+    audio.addEventListener("pause", interrupted);
+    audio.addEventListener("error", interrupted);
+    audio.play().then(
+      () => { if (current) setBlocked(false); },
+      () => { if (current) setBlocked(true); },
+    );
+    return () => {
+      current = false;
+      audio.removeEventListener("pause", interrupted);
+      audio.removeEventListener("error", interrupted);
+      audio.pause();
+      audio.srcObject = null;
+    };
+  }, [stream]);
+
+  async function resume() {
+    const audio = ref.current;
+    try {
+      await audio.play();
+      if (audio.srcObject === stream) setBlocked(false);
+    } catch {
+      if (audio.srcObject === stream) setBlocked(true);
+    }
+  }
 
   return (
     <>
-      {/* 
-        Hidden container for audio elements.
-        Iterates over remote streams and creates an <audio> tag for each participant.
-      */}
-      <div id="audio-container">
-        {Object.entries(sessionData.remoteStreams).map(([uid, stream]) => (
-          <audio
-            key={uid}
-            ref={(audio) => {
-              if (audio) {
-                // Assign the stream to the audio element if not already set
-                if (audio.srcObject !== stream) {
-                  audio.srcObject = stream;
-
-                  // Attempt to play immediately. Catch errors to detect autoplay policy blocks.
-                  audio.play().catch((e) => {
-                    console.warn(
-                      `[Audio] Auto-play blocked for user ${uid}:`,
-                      e,
-                    );
-                    setIsAudioBlocked(true); // Trigger the UI banner
-                  });
-                }
-                audio.volume = volume;
-              }
-            }}
-            autoPlay
-            playsInline
-          />
-        ))}
-      </div>
-
-      {/* 
-        Banner displayed if audio autoplay was blocked.
-        Provides a user interaction trigger (click) to resume audio contexts.
-      */}
-      {isAudioBlocked && (
-        <div
-          className="bg-destructive/90 text-destructive-foreground p-3 text-center cursor-pointer hover:bg-destructive transition-colors fixed top-16 left-0 right-0 z-50 animate-in slide-in-from-top-2"
-          onClick={handleResumeAudio}
+      <audio ref={ref} muted={volume === 0} playsInline />
+      {blocked && (
+        <button
+          type="button"
+          className="fixed inset-x-4 top-16 z-50 mx-auto flex w-fit items-center gap-2 rounded-lg bg-primary px-5 py-3 font-medium text-background shadow-lg"
+          onClick={resume}
         >
-          <span className="font-bold flex items-center justify-center gap-2">
-            ⚠️ Audio Auto-play Blocked. Click here to Enable Audio.
-          </span>
-        </div>
+          <Volume2 size={18} /> Enable speaker audio
+        </button>
       )}
+    </>
+  );
+}
 
-      {/* Render child routes, passing session data and volume controls via context */}
-      <Outlet context={{ ...sessionData, volume, setVolume }} />
+export default function LecturerLayout({ user }) {
+  const session = useLecturerSession(user);
+  const [volume, setVolume] = useState(1);
+  const uid = session.speaker?.uid;
+  const stream = uid && session.isActive && session.remoteStreams[uid];
+
+  return (
+    <>
+      {stream && <SpeakerAudio key={uid} stream={stream} volume={volume} />}
+      <Outlet context={{ ...session, user, volume, setVolume }} />
     </>
   );
 }

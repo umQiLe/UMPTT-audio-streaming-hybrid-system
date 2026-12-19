@@ -1,89 +1,36 @@
-# PTT Application (Push-To-Talk)
+# UMPTT · Classroom push-to-talk
 
-A local, real-time wireless Push-To-Talk (PTT) system designed for classrooms and group interactions. This application allows a lecturer to manage a session where students can request to speak and broadcast audio through the lecturer's system.
+Students request a turn from their phones or laptops. The lecturer manages the queue, hears the current speaker, and can download a participation report. WebSockets carry room events and WebRTC carries the audio.
 
-## 🚀 Features
+**[Complete setup guide](SETUP.md)** · [Classroom review](docs/classroom-review.md) · [Verification results](docs/verification.md)
 
-- **Real-Time Audio**: Low-latency voice communication using WebSockets and WebRTC.
-- **Role-Based Access**:
-  - **Lecturer View**: Dashboard to manage students, approve speak requests, and view statistics.
-  - **Student View**: Simple interface to "Push to Talk" and join queues.
-- **Easy Deployment**:
-  - Auto-detects local Wi-Fi IP address.
-  - Automated SSL certificate generation (using `mkcert`) for HTTPS.
-  - Automatic Windows Firewall configuration.
-- **Portable Mode**: Supports running from a portable Node.js environment without system-wide installation.
+## Try it on one computer
 
-## 🛠️ Tech Stack
+Use [Node.js 24 with npm](https://nodejs.org/en/download). In PowerShell, open the repository root, the folder containing both `ptt-backend` and `ptt-frontend`. For a fresh checkout, install both packages and start the demo.
 
-### Backend (`ptt-backend`)
-- **Runtime**: Node.js
-- **Framework**: Express.js
-- **Real-time**: `ws` (WebSocket)
-- **Security**: `mkcert` (Local SSL), `firebase-admin`
-- **Utilities**: `pdfkit` (PDF generation), `dotenv`
-
-### Frontend (`ptt-frontend`)
-- **Framework**: React (Vite)
-- **Styling**: TailwindCSS, Radix UI
-- **Animations**: Framer Motion
-- **State/Notifications**: Sonner
-
-## 📋 Prerequisites
-
-- **Operating System**: Windows (Required for network/firewall automation scripts).
-- **Node.js**: Version 18+ (or use Portable Mode).
-- **mkcert**: Required for generating local SSL certificates.
-
-## 📦 Installation
-
-1. **Clone/Download** the repository.
-2. **Install Dependencies**:
-   Open a terminal in the root directory and run:
-   ```sh
-   # Install Backend Dependencies
-   cd ptt-backend
-   npm install
-
-   # Install Frontend Dependencies
-   cd ../ptt-frontend
-   npm install
-   ```
-
-##  ▶️ Usage
-
-### Quick Start (Recommended)
-Double-click **`LAUNCH_PTT.bat`** in the root directory.
-- This script will:
-  1. Check for Node.js.
-  2. Generate SSL certificates for your local IP.
-  3. Configure firewall rules temporarily.
-  4. Start the backend server.
-  5. Automatically open the Lecturer Dashboard in your default browser.
-
-**URL**: `https://<YOUR_LOCAL_IP>:8081`
-
-### Manual Development Mode
-
-**Backend**:
-```sh
-cd ptt-backend
-node serve.js
+```powershell
+npm.cmd --prefix ptt-backend ci --ignore-scripts
+npm.cmd --prefix ptt-frontend ci --ignore-scripts
+npm.cmd --prefix ptt-frontend run demo
 ```
-*Port: 8081*
 
-**Frontend** (Hot-reload):
-```sh
-cd ptt-frontend
-npm run dev
-```
-*Port: 5173*
+Open [the role chooser](http://127.0.0.1:4180/) in Chrome. Open **Dr. Lee**, **Aya Tan** and **Ben Lim** in separate tabs. Request a turn as Aya, request again as Ben, then choose **Requests → Grant** on Dr. Lee’s dashboard. Hold the talk button to transmit and release it to mute. Press Ctrl+C in the terminal to stop.
 
-## 📂 Project Structure
+The demo stays on this computer. It uses fictional accounts, generated audio and in-memory attendance. You can run it without Firebase, a microphone, certificates, administrator access or firewall changes.
 
-- **`LAUNCH_PTT.bat`**: Main entry point for easy startup.
-- **`ptt-backend/`**: Server logic, WebSocket handling, and API.
-  - `serve_prod.js`: Production server script used by the launcher.
-  - `serve.js`: Development server script with live reload cues.
-- **`ptt-frontend/`**: React application source code.
-- **`bin/`**: Place `node.exe` and `mkcert.exe` here for portable usage.
+## Choose a setup
+
+| Goal | Start here | Browser address |
+| --- | --- | --- |
+| Test the queue and reports locally | [Local demo](SETUP.md#2-run-the-local-demo) | `http://127.0.0.1:4180/` |
+| Connect real devices | [Live classroom](SETUP.md#3-configure-firebase-for-a-live-classroom) | `https://<classroom-host>:8081/` |
+| Develop with hot reload on Windows | [Windows launchers](SETUP.md#6-windows-launchers-and-development) | `https://<lan-ip>:5173/` |
+| Run the automated checks | [Tests and troubleshooting](SETUP.md#8-run-the-checks) | No running classroom required |
+
+The Windows batch launcher expects an existing frontend build. Both Windows launchers can change firewall rules. Read the [launch notes](SETUP.md#6-windows-launchers-and-development) before running either.
+
+## Project layout
+
+- [`ptt-frontend/`](ptt-frontend/) contains the React interface, browser audio, tests and [local demo](ptt-frontend/demo/).
+- [`ptt-backend/`](ptt-backend/) contains the Express server, WebSocket room, Firebase verification, statistics and PDF generation.
+- [`docs/`](docs/) contains review findings and verification notes.

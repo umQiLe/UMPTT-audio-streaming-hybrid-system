@@ -1,5 +1,5 @@
 import React from "react";
-import { motion } from "framer-motion";
+import { motion as Motion } from "framer-motion";
 import { signInWithGoogle } from "../services/firebase";
 import { Toaster, toast } from "sonner";
 
@@ -81,21 +81,21 @@ const UMPTTLogin = () => {
       <div className="relative hidden w-1/2 overflow-hidden bg-[#0e0e0e] lg:block">
         {/* Animated Background Blobs */}
         {/* Circle 1: Violet - Top Left Center */}
-        <motion.div
+        <Motion.div
           variants={circleVariants(60, 12, 0, 4)}
           animate="animate"
           className="absolute left-[10%] top-[5%] h-[50%] w-[50%] rounded-full bg-[#8B5CF6] opacity-30 blur-[100px]"
         />
 
         {/* Circle 2: Blue - Middle Right Center */}
-        <motion.div
+        <Motion.div
           variants={circleVariants(80, 15, 2, 6)}
           animate="animate"
           className="absolute right-[0%] top-[25%] h-[60%] w-[60%] rounded-full bg-[#60A5FA] opacity-30 blur-[120px]"
         />
 
         {/* Circle 3: Cyan - Bottom Left Center */}
-        <motion.div
+        <Motion.div
           variants={circleVariants(70, 10, 4, 5)}
           animate="animate"
           className="absolute bottom-[5%] left-[10%] h-[45%] w-[45%] rounded-full bg-[#06B6D4] opacity-30 blur-[90px]"
@@ -103,7 +103,7 @@ const UMPTTLogin = () => {
 
         {/* Branding Content Overlay */}
         <div className="relative z-10 flex h-full flex-col items-center justify-center px-16 text-white">
-          <motion.img
+          <Motion.img
             initial={{ y: 20, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
             transition={{ duration: 0.8 }}

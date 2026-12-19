@@ -1,263 +1,114 @@
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useOutletContext } from "react-router-dom";
-import { UserX, Clock, AlertTriangle } from "lucide-react";
+import { Clock, Pause, Play, RefreshCw } from "lucide-react";
 import CurrentSpeakerCard from "./CurrentSpeakerCard";
 import ParticipantList from "./ParticipantList";
 import SessionQR from "./SessionQR";
-import EmptyState from "./EmptyState";
+import ConfirmAction from "./ConfirmAction";
 
-/**
- * LecturerView (Dashboard)
- *
- * This component serves as the main control panel for the lecturer.
- * It provides functionality to:
- * - Monitor the current speaker and audio levels.
- * - Manage participants (view active, handle requests, ban/unban users).
- * - Display session information (QR code, connection status, timer).
- * - Control global volume and session settings.
- */
-export default function Dashboard() {
-  // Access shared session state and control functions from the LecturerLayout
-  const {
-    speaker,
-    lanIP,
-    remoteStreams,
-    audioLevels,
-    participants,
-    requestQueue,
-    bannedList,
-    isConnected,
-    connectionStatus,
-    kickingUid,
-    handleKick,
-    handleRemoveRequest,
-    handleUnban,
-    handleForceRelease,
-    volume,
-    setVolume,
-    sessionStartTime,
-  } = useOutletContext();
-
-  // Local state for UI management
-  const [searchQuery, setSearchQuery] = useState("");
-  const [activeTab, setActiveTab] = useState("active"); // Options: 'active', 'requests', 'banned'
-
-  const [elapsedTime, setElapsedTime] = useState("00:00:00");
-  const [unbanTarget, setUnbanTarget] = useState(null);
-
-  /**
-   * Effect to update the session timer.
-   * Calculates the elapsed time since session start and formats it as HH:MM:SS.
-   */
+function SessionTimer({ startedAt }) {
+  const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    if (!sessionStartTime) {
-      setElapsedTime("00:00:00");
-      return;
-    }
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));
+  const parts = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60];
+  return (
+    <span className="flex items-center gap-1.5 text-sm text-muted-foreground tabular-nums">
+      <Clock size={15} aria-hidden /> {parts.map((n) => String(n).padStart(2, "0")).join(":")}
+    </span>
+  );
+}
 
-    const updateTimer = () => {
-      const elapsed = Math.floor((Date.now() - sessionStartTime) / 1000); // Calculate seconds elapsed
-      const hours = Math.floor(elapsed / 3600);
-      const minutes = Math.floor((elapsed % 3600) / 60);
-      const seconds = elapsed % 60;
-
-      // Format time components to be 2 digits (e.g., "01")
-      const formattedTime = [hours, minutes, seconds]
-        .map((v) => v.toString().padStart(2, "0"))
-        .join(":");
-      setElapsedTime(formattedTime);
-    };
-
-    updateTimer(); // Initial call to set immediate time
-    const timerId = setInterval(updateTimer, 1000);
-
-    return () => clearInterval(timerId); // Cleanup interval on unmount or sessionStartTime change
-  }, [sessionStartTime]);
-
-  const handleConfirmUnban = () => {
-    if (unbanTarget) {
-      handleUnban(unbanTarget.uid);
-      setUnbanTarget(null);
-    }
+export default function LecturerView() {
+  const room = useOutletContext();
+  const [mode, setMode] = useState("active");
+  const [confirmPause, setConfirmPause] = useState(false);
+  if (confirmPause && !room.isActive) setConfirmPause(false);
+  const tabs = {
+    active: { name: "Active", items: room.participants, action: room.handleKick },
+    requests: { name: "Requests", items: room.requestQueue, action: room.handleRemoveRequest },
+    banned: { name: "Banned", items: room.bannedList, action: room.handleUnban },
   };
+  const current = tabs[mode];
 
   return (
-    <div className="p-4 w-full flex flex-col h-full lg:h-[calc(100vh-9rem)] overflow-y-auto lg:overflow-hidden custom-scrollbar">
-      {/* Top Header: Displays title, connection status, and session timer */}
-      <header className="mb-6">
-        <div className="flex items-center gap-4">
-          <h1 className="text-3xl font-bold text-foreground">
-            Lecturer Control Panel
-          </h1>
-          {/* Connection Status Indicator */}
-          <span
-            className={`flex items-center gap-2 text-sm font-medium px-3 py-1 rounded-full ${
-              isConnected
-                ? "bg-green-500/20 text-green-500"
-                : "bg-destructive/20 text-destructive animate-pulse"
-            }`}
-          >
-            <span
-              className={`h-2 w-2 rounded-full ${
-                isConnected ? "bg-green-500" : "bg-red-500"
-              }`}
-            />
-            {connectionStatus}
+    <div className="mx-auto flex w-full max-w-screen-2xl flex-col gap-5 px-4 py-6 sm:px-6 lg:py-8">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Lecturer control panel</h1>
+          <span role="status" className={`flex items-center gap-2 rounded-full px-3 py-1 text-sm font-medium ${
+            room.isActive ? "bg-emerald-500/10 text-emerald-800 dark:text-emerald-300" : "bg-muted text-foreground"
+          }`}>
+            <span className="size-2 rounded-full bg-current" />
+            {{ live: "Live", paused: "Paused", connecting: "Connecting…", offline: "Disconnected" }[room.status]}
           </span>
-          {/* Session Timer (visible only when connected) */}
-          {isConnected && (
-            <span className="flex items-center gap-2 text-sm font-medium text-muted-foreground bg-muted px-3 py-1 rounded-full">
-              <Clock className="w-4 h-4" />
-              <span>{elapsedTime}</span>
-            </span>
-          )}
+          {room.sessionStartTime && <SessionTimer startedAt={room.sessionStartTime} />}
         </div>
-      </header>
+        {room.isConnected && (
+          <button
+            type="button"
+            onClick={() => room.isActive ? setConfirmPause(true) : room.handleToggle()}
+            className="flex min-h-11 items-center gap-2 rounded-lg border border-border bg-card px-4 text-sm font-medium shadow-sm hover:bg-muted"
+          >
+            {room.isActive ? <Pause size={16} /> : <Play size={16} />}
+            {room.isActive ? "Pause session" : "Resume session"}
+          </button>
+        )}
+      </div>
 
-      {/* Main Content Grid: Split into Speaker/Controls (left), QR (center), and Participant Lists (right) */}
-      <main className="grid grid-cols-1 lg:grid-cols-5 gap-6 flex-1 min-h-0">
-        {/* Left Column: Current Speaker Display & Audio Controls */}
-        <div className="lg:col-span-2">
+      {room.error && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-card p-5">
+          <p>{room.error}</p>
+          <button type="button" onClick={room.reconnect} className="flex items-center gap-2 rounded-lg bg-primary px-4 py-3 text-background">
+            <RefreshCw size={16} /> Reconnect
+          </button>
+        </div>
+      )}
+
+      {room.isConnected && (
+        <div className="grid min-w-0 flex-1 grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(14rem,0.7fr)_minmax(0,1.3fr)] lg:gap-5">
           <CurrentSpeakerCard
-            speaker={speaker}
-            audioLevel={((audioLevels[speaker?.uid] || 0) / 255) * 100}
-            onForceRelease={handleForceRelease}
-            volume={volume}
-            setVolume={setVolume}
+            speaker={room.speaker}
+            audioLevel={room.audioLevel}
+            onForceRelease={room.handleForceRelease}
+            volume={room.volume}
+            setVolume={room.setVolume}
+            paused={!room.isActive}
           />
-        </div>
-
-        {/* Middle Column: Session QR Code for joining */}
-        <div className="lg:col-span-1">
-          <SessionQR lanIP={lanIP} />
-        </div>
-
-        {/* Right Column: Tabbed interface for Active Participants, Speak Requests, and Banned Users */}
-        <div className="flex flex-col lg:col-span-2 bg-card text-card-foreground p-4 rounded-2xl shadow-sm border border-border lg:h-full lg:overflow-hidden">
-          {/* Tab Navigation */}
-          <div className="flex border-b border-border">
-            <button
-              onClick={() => setActiveTab("active")}
-              className={`px-4 py-2 text-sm font-medium transition-colors ${
-                activeTab === "active"
-                  ? "border-b-2 border-primary text-primary"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              Active ({participants.length})
-            </button>
-            <button
-              onClick={() => setActiveTab("requests")}
-              className={`px-4 py-2 text-sm font-medium transition-colors ${
-                activeTab === "requests"
-                  ? "border-b-2 border-primary text-primary"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              Requests ({requestQueue ? requestQueue.length : 0})
-            </button>
-            <button
-              onClick={() => setActiveTab("banned")}
-              className={`px-4 py-2 text-sm font-medium transition-colors ${
-                activeTab === "banned"
-                  ? "border-b-2 border-primary text-primary"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              Banned ({bannedList.length})
-            </button>
-          </div>
-
-          {/* Tab Content Area */}
-          <div className="flex-1 flex flex-col pt-4 min-h-[300px] lg:min-h-0">
-            {activeTab === "active" ? (
-              <ParticipantList
-                participants={participants}
-                speaker={speaker}
-                onKick={handleKick}
-                kickingUid={kickingUid}
-                searchQuery={searchQuery}
-                onSearchChange={(e) => setSearchQuery(e.target.value)}
-                actionType="kick"
-              />
-            ) : activeTab === "requests" ? (
-              <ParticipantList
-                participants={requestQueue || []}
-                speaker={speaker}
-                onKick={handleKick} // Kept for API consistency, though not primary action here
-                onAction={handleRemoveRequest}
-                kickingUid={null}
-                searchQuery={searchQuery}
-                onSearchChange={(e) => setSearchQuery(e.target.value)}
-                actionType="remove"
-              />
-            ) : (
-              <div className="flex-1 overflow-y-auto custom-scrollbar pr-2">
-                {/* Banned Users List */}
-                {bannedList.length > 0 ? (
-                  bannedList.map((p) => (
-                    <div
-                      key={p.uid}
-                      className="flex items-center p-3 bg-muted/50 rounded-lg mb-2"
-                    >
-                      <div className="flex-1">
-                        <div className="font-semibold text-muted-foreground line-through truncate">
-                          {p.name || "Banned User"}
-                        </div>
-                        <div className="text-sm text-muted-foreground/80 truncate">
-                          {p.email}
-                        </div>
-                      </div>
-                      <button
-                        onClick={() => setUnbanTarget(p)}
-                        className="ml-2 px-3 py-1 bg-green-500/20 text-green-500 rounded-md text-sm hover:bg-green-500/30 transition-colors"
-                      >
-                        Unban
-                      </button>
-                    </div>
-                  ))
-                ) : (
-                  <EmptyState
-                    icon={UserX}
-                    title="No Banned Users"
-                    message="Kicked students will be listed here."
-                  />
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      </main>
-
-      {/* Unban Confirmation Modal Overlay */}
-      {unbanTarget && (
-        <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-card border border-border rounded-lg shadow-lg p-6 max-w-sm w-full animate-in fade-in zoom-in-95 duration-200">
-            <div className="text-center py-2">
-              <AlertTriangle className="w-8 h-8 text-alert mx-auto mb-2" />
-              <h3 className="text-base font-semibold text-foreground">
-                Unban {unbanTarget.name || "User"}?
-              </h3>
-              <p className="text-xs text-muted-foreground mt-1 mb-4">
-                The student will be able to rejoin the session.
-              </p>
-              <div className="flex gap-2">
+          <section aria-label="Classroom participants" className="flex min-w-0 flex-col rounded-2xl border border-border bg-card p-4 shadow-sm md:row-span-2 lg:order-last lg:row-span-1 lg:max-h-[max(28rem,calc(100dvh-16rem))]">
+            <div className="mb-4 flex border-b border-border" role="group" aria-label="Participant lists">
+              {Object.entries(tabs).map(([key, tab]) => (
                 <button
-                  onClick={() => setUnbanTarget(null)}
-                  className="flex-1 h-9 rounded-md bg-accent text-accent-foreground text-xs font-medium hover:bg-button-hover transition-colors"
+                  type="button"
+                  key={key}
+                  aria-pressed={mode === key}
+                  onClick={() => setMode(key)}
+                  className={`min-h-11 flex-1 border-b-2 px-1 text-xs font-medium sm:text-sm ${
+                    mode === key ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"
+                  }`}
                 >
-                  Cancel
+                  {tab.name} ({tab.items.length})
                 </button>
-                <button
-                  onClick={handleConfirmUnban}
-                  className="flex-1 h-9 rounded-md bg-green-500 text-white text-xs font-medium hover:bg-green-600 transition-colors"
-                >
-                  Unban
-                </button>
-              </div>
+              ))}
             </div>
-          </div>
+            <ParticipantList key={mode} mode={mode} participants={current.items} speaker={room.speaker} onAction={current.action} onGrant={room.handleGrant} />
+          </section>
+          <SessionQR lanIP={room.lanIP} user={room.user} />
         </div>
+      )}
+      {confirmPause && room.isActive && (
+        <ConfirmAction
+          title="Pause the session?"
+          message="The current microphone will mute and pending requests will clear. Students stay connected and can request again when you resume."
+          label="Pause session"
+          onClose={() => setConfirmPause(false)}
+          onConfirm={() => {
+            setConfirmPause(false);
+            room.handleToggle();
+          }}
+        />
       )}
     </div>
   );

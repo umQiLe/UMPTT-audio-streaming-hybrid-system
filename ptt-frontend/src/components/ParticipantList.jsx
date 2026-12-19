@@ -1,178 +1,107 @@
 import { useState } from "react";
-import { Search, Users, AlertTriangle } from "lucide-react";
+import { Hand, Mic, Search, Users, UserX } from "lucide-react";
 import UserAvatar from "./UserAvatar";
 import EmptyState from "./EmptyState";
+import ConfirmAction from "./ConfirmAction";
 
-/**
- * ParticipantList Component
- * 
- * Displays a list of users with search and action capabilities.
- * It supports two modes based on `actionType`:
- * 1. "kick" (default): Standard participant list where users can be kicked from the session.
- * 2. "remove": Request queue list where users can be removed from the queue.
- */
-export default function ParticipantList({
-  participants,
-  speaker,
-  onKick,
-  kickingUid,
-  searchQuery,
-  onSearchChange,
-  actionType = "kick", // "kick" or "remove"
-  onAction, // Handler for "remove" action
-}) {
-  const [target, setTarget] = useState(null);
+const modes = {
+  active: { action: "Kick", description: "They will need to be unbanned before they can rejoin.", icon: Users, empty: "Waiting for students", help: "Share the classroom code to get started." },
+  requests: { action: "Remove", description: "They can request another turn.", icon: Hand, empty: "No pending requests", help: "Raised hands will appear here in order." },
+  banned: { action: "Unban", description: "They will be able to rejoin the classroom.", icon: UserX, empty: "Nobody is banned", help: "Students removed from the room will appear here." },
+};
+const displayName = (person) => person.name || person.email || "Student";
 
-  // Filter and sort participants
-  const filtered = participants
-    .filter(
-      (p) =>
-        (p.name || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (p.email || "").toLowerCase().includes(searchQuery.toLowerCase())
-    )
-    .sort((a, b) => {
-      // In "remove" mode (Request Queue), preserve the original FIFO order (do not sort).
-      if (actionType === "remove") return 0;
+export default function ParticipantList({ participants, speaker, mode, onAction, onGrant }) {
+  const [search, setSearch] = useState("");
+  const [selected, setSelected] = useState(null);
+  const target = participants.find((p) => p.uid === selected);
+  // If a student leaves or withdraws, a later request needs fresh consent.
+  if (selected !== null && !target) setSelected(null);
+  const config = modes[mode];
+  const query = search.trim().toLowerCase();
+  const rows = participants
+    .map((person, i) => ({ person, position: i + 1 }))
+    .filter(({ person }) => [displayName(person), person.email].some((text) => text?.toLowerCase().includes(query)));
 
-      // In "kick" mode (Participant List), prioritize the active speaker, then sort alphabetically.
-      if (speaker?.uid === a.uid) return -1;
-      if (speaker?.uid === b.uid) return 1;
-      return (a.name || a.email).localeCompare(b.name || b.email);
-    });
-
-  const handleConfirmAction = () => {
-    if (target) {
-      if (actionType === "remove" && onAction) {
-        onAction(target.uid);
-      } else {
-        onKick(target.uid);
-      }
-      setTarget(null);
-    }
-  };
-
-  const isKickMode = actionType === "kick";
-  const actionLabel = isKickMode ? "Kick" : "Remove";
-  const processingLabel = isKickMode ? "Kicking..." : "Removing...";
-  
-  // Dynamic styles based on action type
-  const buttonClass = isKickMode 
-    ? "bg-destructive/20 text-destructive hover:bg-destructive/30"
-    : "bg-orange-500/20 text-orange-600 hover:bg-orange-500/30";
-    
-  const confirmTitle = isKickMode 
-    ? `Kick ${target?.name || "User"}?` 
-    : `Remove ${target?.name || "User"}?`;
-    
-  const confirmMessage = isKickMode
-    ? "This will remove the student from the current session."
-    : "This will remove the student from the request queue.";
-
-  const confirmBtnClass = isKickMode
-    ? "bg-warning text-text hover:bg-destructive/90"
-    : "bg-orange-500 text-white hover:bg-orange-600";
+  if (mode === "active") {
+    rows.sort(({ person: a }, { person: b }) =>
+      Number(b.uid === speaker?.uid) - Number(a.uid === speaker?.uid)
+      || displayName(a).localeCompare(displayName(b)),
+    );
+  }
 
   return (
     <>
-      <div className="relative mb-4">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-muted-foreground" />
+      <label className="relative mb-3 block">
+        <Search aria-hidden size={17} className="absolute top-3 left-3 text-muted-foreground" />
         <input
-          type="text"
-          placeholder="Search students..."
-          value={searchQuery}
-          onChange={onSearchChange}
-          className="w-full p-2 pl-10 border border-input bg-transparent rounded-lg focus:ring-2 focus:ring-ring focus:border-ring text-foreground placeholder:text-muted-foreground"
+          type="search"
+          aria-label="Search students"
+          placeholder="Search by name or email"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          className="w-full rounded-lg border border-input bg-background py-2.5 pr-3 pl-10 text-sm placeholder:text-muted-foreground"
         />
-      </div>
-      <div className="flex-1 overflow-y-auto pr-2 custom-scrollbar">
-        {filtered.length > 0 ? (
-          filtered.map((p, index) => {
-            const isSpeaking = speaker?.uid === p.uid;
-            // Use kickingUid to track processing state for both kick and remove actions
-            const isProcessing = kickingUid === p.uid; 
-            
-            return (
-              <div
-                key={p.uid}
-                className={`flex items-center p-3 rounded-lg mb-2 ${isProcessing
-                    ? "bg-destructive/20 opacity-50"
-                    : isSpeaking
-                      ? "bg-ptt-active/10"
-                      : "bg-card hover:bg-accent"
-                  }`}
-              >
-                 {/* Show Queue Position Index only in Request Queue mode */}
-                 {!isKickMode && (
-                  <div className="mr-3 text-sm font-mono text-muted-foreground w-6 text-center">
-                    {index + 1}
+      </label>
+      <div className="custom-scrollbar min-h-52 flex-1 overflow-y-auto">
+        {rows.length > 0 ? (
+          <ul className="divide-y divide-border">
+            {rows.map(({ person, position }) => {
+              const name = displayName(person);
+              const speaking = person.uid === speaker?.uid;
+              return (
+                <li key={person.uid} className="flex flex-wrap items-center gap-2 py-3">
+                  {mode === "requests" ? (
+                    <span className="text-sm font-medium text-muted-foreground tabular-nums" aria-label={`Queue position ${position}`}>
+                      #{position}
+                    </span>
+                  ) : (
+                    <UserAvatar src={person.picture} name={name} className="size-9 rounded-full object-cover" />
+                  )}
+                  <div className="min-w-24 flex-1">
+                    <div className="flex items-center gap-1 text-sm font-semibold">
+                      {speaking && <Mic size={15} aria-label="Has the floor" className="shrink-0 text-emerald-600 dark:text-emerald-400" />}
+                      <span className="truncate" title={name}>{name}</span>
+                    </div>
+                    {person.name && person.email && <p className="truncate text-xs text-muted-foreground" title={person.email}>{person.email}</p>}
                   </div>
-                )}
-                
-                <div className="relative">
-                  <UserAvatar
-                    src={p.picture}
-                    name={p.name}
-                    email={p.email}
-                    className={`w-10 h-10 rounded-full mr-3 transition-all duration-300 ${isSpeaking ? "ring-2 ring-ptt-active ring-offset-2 ring-offset-card" : ""
-                      }`}
-                  />
-                </div>
-                <div className="flex-1 overflow-hidden">
-                  <div className="font-semibold truncate text-card-foreground">
-                    {p.name || "Unknown"}
+                  <div className="ml-auto flex gap-1 text-sm font-medium">
+                    {mode === "requests" && (
+                      <button type="button" onClick={() => onGrant(person.uid)} className="min-h-10 rounded-lg bg-primary px-3 text-background" aria-label={`Grant floor to ${name}`}>
+                        Grant
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      aria-label={`${config.action} ${name}`}
+                      onClick={() => setSelected(person.uid)}
+                      className="min-h-10 rounded-lg px-2 text-muted-foreground hover:bg-accent hover:text-foreground"
+                    >
+                      {config.action}
+                    </button>
                   </div>
-                  <div className="text-sm text-muted-foreground truncate">
-                    {p.email}
-                  </div>
-                </div>
-                <button
-                  onClick={() => setTarget(p)}
-                  disabled={isProcessing}
-                  className={`ml-2 px-3 py-1 rounded-md text-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${buttonClass}`}
-                >
-                  {isProcessing ? processingLabel : actionLabel}
-                </button>
-              </div>
-            );
-          })
+                </li>
+              );
+            })}
+          </ul>
+        ) : query ? (
+          <EmptyState icon={Search} title="No matches" message="Try a different name or email." />
         ) : (
-          <EmptyState
-            icon={Users}
-            title={isKickMode ? "Waiting for students..." : "No requests pending"}
-            message={isKickMode ? "Students who join will appear here." : "Students requesting to speak will appear here."}
-          />
+          <EmptyState icon={config.icon} title={config.empty} message={config.help} />
         )}
       </div>
 
-      {/* Confirmation Modal */}
       {target && (
-        <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-card border border-border rounded-lg shadow-lg p-6 max-w-sm w-full animate-in fade-in zoom-in-95 duration-200">
-            <div className="text-center py-2">
-              <AlertTriangle className="w-8 h-8 text-alert mx-auto mb-2" />
-              <h3 className="text-base font-semibold text-foreground">
-                {confirmTitle}
-              </h3>
-              <p className="text-xs text-muted-foreground mt-1 mb-4">
-                {confirmMessage}
-              </p>
-              <div className="flex gap-2">
-                <button
-                  onClick={() => setTarget(null)}
-                  className="flex-1 h-9 rounded-md bg-accent text-accent-foreground text-xs font-medium hover:bg-button-hover transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={handleConfirmAction}
-                  className={`flex-1 h-9 rounded-md text-xs font-medium transition-colors ${confirmBtnClass}`}
-                >
-                  {actionLabel}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <ConfirmAction
+          title={`${config.action} ${displayName(target)}?`}
+          message={config.description}
+          label={config.action}
+          onClose={() => setSelected(null)}
+          onConfirm={() => {
+            onAction(target.uid);
+            setSelected(null);
+          }}
+        />
       )}
     </>
   );

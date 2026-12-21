@@ -28,7 +28,8 @@ class MockWebSocket {
   }
 
   messages() {
-    return this.send.mock.calls.map(([frame]) => JSON.parse(frame));
+    // Classroom messages follow the sign-in frame, tested separately below.
+    return this.send.mock.calls.slice(1).map(([frame]) => JSON.parse(frame));
   }
 }
 
@@ -46,10 +47,29 @@ describe("classroom socket", () => {
     vi.useRealTimers();
   });
 
-  it("uses the same-origin WebSocket path and encodes the query value", () => {
-    expect(connectSocket("a+b &c?").url).toBe("wss://localhost:8081/ws?token=a%2Bb%20%26c%3F");
+  it("keeps the proof out of the URL and sends it before any classroom message", () => {
+    const ws = connectSocket("fictional + & ?", null, null, () => sendSocketMessage("register-as-host"));
+    expect(ws.url).toBe("wss://localhost:8081/ws");
+    expect(ws.send).not.toHaveBeenCalled();
+    ws.open();
+    expect(ws.send.mock.calls.map(([frame]) => JSON.parse(frame))).toEqual([
+      { type: "authenticate", payload: { proof: "fictional + & ?" } },
+      { type: "register-as-host", payload: {} },
+    ]);
     window.location.protocol = "http:";
-    expect(connectSocket("sample").url).toBe("ws://localhost:8081/ws?token=sample");
+    expect(connectSocket("sample").url).toBe("ws://localhost:8081/ws");
+  });
+
+  it("does not announce a connection or start timers after a failed first send", () => {
+    const opened = vi.fn();
+    const disconnected = vi.fn();
+    const ws = connectSocket("fictional", null, disconnected, opened);
+    ws.send.mockImplementationOnce(() => { throw new Error("Offline"); });
+    ws.open();
+    expect(opened).not.toHaveBeenCalled();
+    expect(disconnected).toHaveBeenCalledOnce();
+    expect(ws.close).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("sends only when open and reports whether the action was sent", () => {

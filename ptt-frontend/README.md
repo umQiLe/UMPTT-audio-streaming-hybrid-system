@@ -1,4 +1,4 @@
-# UMPTT classroom
+# VoxGate · UMPTT classroom
 
 UMPTT lets students request a speaking turn and use push-to-talk. The lecturer controls the queue, listens to the current speaker and can review participation and connection quality.
 
@@ -26,12 +26,12 @@ The demo binds only to `127.0.0.1`. Its QR code points back to this computer. It
 Run from the repository root.
 
 ```powershell
-npm --prefix ptt-backend test -- --runInBand --runTestsByPath tests/stats.test.js tests/websocket.test.js tests/classroom.integration.test.js
+npm --prefix ptt-backend test -- --runInBand --runTestsByPath tests/stats.test.js tests/websocket.test.js tests/classroom.integration.test.js tests/setup.test.js tests/liveServer.test.js tests/classroomAccess.test.js
 npm --prefix ptt-frontend test
 npm --prefix ptt-frontend run lint
 npm --prefix ptt-frontend run demo:build
 ```
 
-The demo bundle uses a separate in-memory Vite build. Its test identities and audio adapter are confined to that build. Production needs its existing sign-in provider, HTTPS configuration and device setup. Test with real hardware and an authorized account before using the changes in class.
+The demo bundle uses a separate in-memory Vite build. Its test identities and audio adapter are confined to that build. For a live classroom, run `npm --prefix ptt-frontend run build` and `npm --prefix ptt-backend run setup`. Open [VoxGate setup](http://127.0.0.1:4182/) to enter Firebase web settings and lecturer addresses. Google sign-in is configured at runtime. Use the [phone and network checklist](../SETUP.md#7-check-a-live-classroom) before teaching.
 
 See the [review plan](../docs/classroom-review.md) and [verification notes](../docs/verification.md) for reproducible findings and release checks.

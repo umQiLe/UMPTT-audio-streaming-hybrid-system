@@ -17,3 +17,8 @@ serviceAccountKey.json
 # Session snapshots and incomplete atomic writes
 /ptt-backend/data/sessions.json
 /ptt-backend/data/sessions-*.tmp
+
+# VoxGate local classroom settings, temporary saves and frontend output
+/ptt-backend/data/classroom.json
+/ptt-backend/data/classroom-*.tmp
+/ptt-frontend/dist/

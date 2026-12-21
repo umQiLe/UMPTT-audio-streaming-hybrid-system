@@ -1,108 +1,52 @@
-// src/index.js
-const path = require('path');
-require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
+const { normalize } = require('../setup/fields');
+const { setupError, describe } = require('../setup/errors');
+const { buildFiles } = require('./webBuild');
 
-const https = require('https');
-const fs = require('fs');
-const express = require('express');
-const { WebSocketServer } = require('ws');
-const { execFile } = require('node:child_process');
-const { promisify } = require('node:util');
-const runFile = promisify(execFile);
-const createSessionApi = require('./sessionApi');
-
-const WebSocketService = require('./services/websocket');
-const { verifyClientToken } = require('./middleware/authentication');
-
-const PORT = 8081;
-
-// --- Certs ---
-const CERT_FILE = path.join(__dirname, '..', 'cert.pem');
-const KEY_FILE = path.join(__dirname, '..', 'key.pem');
-
-if (!fs.existsSync(CERT_FILE) || !fs.existsSync(KEY_FILE)) {
-  console.error("[ERROR] HTTPS certificate or key missing. Follow the HTTPS steps in SETUP.md at the project root.");
-  process.exit(1);
-}
-
-const app = express();
-const myIP = process.argv[2] || 'localhost';
-// Health Check
-app.get('/api/health', (req, res) => {
-
-  res.json({ status: 'ok', time: new Date() });
-});
-
-async function getSSID() {
+function classroomHttps(host) {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { X509Certificate } = require('node:crypto');
+  const { isIP } = require('node:net');
+  const { createSecureContext } = require('node:tls');
   try {
-    // Looking up the network label must never stall live microphone controls.
-    const { stdout } = await runFile('powershell.exe', [
-      '-NoProfile', '-NonInteractive', '-Command',
-      'Get-NetConnectionProfile | Select-Object -ExpandProperty Name'
-    ], { windowsHide: true, timeout: 3000, encoding: 'utf8' });
-    return stdout.trim().replace(/\r?\n/g, ' / ') || 'Unavailable';
-  } catch {
-    return 'Unavailable';
+    const cert = fs.readFileSync(path.join(__dirname, '..', 'cert.pem'));
+    const key = fs.readFileSync(path.join(__dirname, '..', 'key.pem'));
+    const leaf = new X509Certificate(cert);
+    const matches = isIP(host) ? leaf.checkIP(host) : leaf.checkHost(host, { subject: 'never' });
+    const now = Date.now();
+    if (!matches || now < Date.parse(leaf.validFrom) || now >= Date.parse(leaf.validTo)) throw new Error();
+    const tls = { cert, key, minVersion: 'TLSv1.2' };
+    createSecureContext(tls);
+    return tls;
+  } catch (error) {
+    throw setupError(error?.code === 'ENOENT' ? 'TLS_MISSING' : 'TLS_INVALID');
   }
 }
 
-app.use('/api', createSessionApi({
-  stats: require('./services/statsService'),
-  reports: require('./services/reportService'),
-  verifyUser: verifyClientToken,
-  systemInfo: async () => ({ ip: myIP, ssid: await getSSID() })
-}));
-
-const frontendBuildPath = path.join(__dirname, '..', '..', 'ptt-frontend', 'dist');
-
-if (fs.existsSync(frontendBuildPath)) {
-  app.use(express.static(frontendBuildPath));
-
-  // Handle React Routing (return index.html for unknown routes)
-  app.get(/(.*)/, (req, res) => {
-    res.sendFile(path.join(frontendBuildPath, 'index.html'));
-  });
-} else {
-  // C. Default Message (Development Mode)
-  // If no build is found, just tell the user the backend is alive.
-  app.get('/', (req, res) => {
-    res.send(`
-      <h1>[INFO] [System] PTT Backend is Running</h1>
-      <p>WebSocket Secure (WSS) is active on port ${PORT}</p>
-      <p><em>Note: React frontend build not found. If developing, run 'npm run dev' in the frontend folder.</em></p>
-    `);
-  });
+async function startLive(input, { dev = false } = {}) {
+  const settings = normalize(input);
+  if (!buildFiles()) throw setupError('NO_BUILD');
+  const tls = settings.mode === 'network' ? classroomHttps(settings.host) : undefined;
+  const startClassroom = require('./liveServer');
+  const { createIdentityVerifier } = require('./middleware/authentication');
+  const verifyUser = createIdentityVerifier(settings);
+  return startClassroom({ settings, verifyUser, tls, dev });
 }
 
-const server = https.createServer({
-  key: fs.readFileSync(KEY_FILE),
-  cert: fs.readFileSync(CERT_FILE)
-}, app);
-
-// --- WEBSOCKET SERVER WITH LOGGING ---
-const wss = new WebSocketServer({
-  server,
-  maxPayload: 128 * 1024,
-  verifyClient: async (info, done) => {
-    try {
-      const token = new URL(info.req.url, 'https://localhost').searchParams.get('token');
-      if (!token) return done(false, 401, 'Missing Token');
-      const user = await verifyClientToken(token);
-      info.req.user = user;
-      return done(true);
-    } catch {
-      return done(false, 403, 'Sign-in failed');
-    }
+async function main() {
+  try {
+    const store = require('../setup/storage')();
+    const live = await startLive(store.read(), { dev: process.argv.includes('--dev') });
+    console.log('VoxGate is listening at ' + live.url + '. Press Ctrl+C to stop.');
+    const stop = () => live.close().catch(() => { process.exitCode = 1; });
+    process.once('SIGINT', stop);
+    process.once('SIGTERM', stop);
+  } catch (error) {
+    console.error(describe(error).message);
+    console.error('Use LAUNCH_PTT.bat or npm.cmd --prefix ptt-backend run setup to configure VoxGate.');
+    process.exitCode = 1;
   }
-});
+}
 
-const wsService = new WebSocketService(wss, myIP);
-// Once Auth succeeds, this triggers the "Welcome" message
-wss.on('connection', (ws, req) => {
-  // 'req.user' comes from the verifyClient function
-  wsService.handleConnection(ws, req.user);
-});
-
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`[INFO] [System] PTT Backend Running on Port ${PORT}`);
-});
+if (require.main === module) main();
+module.exports = { startLive, main };

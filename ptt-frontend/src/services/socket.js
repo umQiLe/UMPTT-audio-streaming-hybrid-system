@@ -54,7 +54,7 @@ export const sendSocketMessage = (type, payload = {}) => sendFrame(current, { ty
 export const connectSocket = (token, onMessage, onDisconnect, onOpen, onError) => {
   closeSocket();
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-  const ws = new WebSocket(`${protocol}//${window.location.host}/ws?token=${encodeURIComponent(token)}`);
+  const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
   const connection = { ws, heartbeat: null, onDisconnect, onError, reportedError: false };
   current = connection;
   let sentAt = null;
@@ -62,6 +62,7 @@ export const connectSocket = (token, onMessage, onDisconnect, onOpen, onError) =
 
   ws.onopen = () => {
     if (current !== connection || connection.heartbeat !== null) return;
+    if (!sendFrame(connection, { type: "authenticate", payload: { proof: token } })) return;
     connection.heartbeat = setInterval(() => {
       if (current !== connection || ws.readyState !== WebSocket.OPEN) return;
       // Keep one ping in flight. Count actual timer callbacks so a background

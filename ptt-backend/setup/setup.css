@@ -1,0 +1,121 @@
+:root {
+  font: 16px/1.5 "Segoe UI", system-ui, sans-serif;
+  color: #142338;
+  background: #eff3f4;
+  --teal: #006c60;
+  --muted: #536376;
+  --line: #dae3e7;
+  --lime: #c3f771;
+}
+* { box-sizing: border-box }
+body [hidden] { display: none }
+body { margin: 0; padding: clamp(18px,4vh,64px) 28px; min-height: 100dvh; display: grid; place-items: center }
+.shell { display: grid; grid-template-columns: 33% minmax(0,1fr); width: min(1024px,100%); background: white; border-radius: 25px; overflow: hidden; box-shadow: 0 22px 64px #19334612, 0 2px 6px #1933460b }
+aside { background: #12263b; color: white; padding: 38px clamp(26px,3.2vw,45px); display: flex; flex-direction: column; min-width: 0 }
+.brand, .privacy, .topline, .actions, nav button, .state, .option { display: flex; align-items: center; gap: 10px }
+.brand { font-size: 24px; letter-spacing: -.055em; font-weight: 700 }
+.brand small { color: #aec0d0; border-left: 1px solid #ffffff40; font-size: 11px; font-weight: 600; letter-spacing: .1em; padding-left: 10px }
+.intro { margin: clamp(38px,8vh,86px) 0 28px }
+p { color: var(--muted); margin: 8px 0 0; font-size: 1rem; line-height: 1.55 }
+.intro p { color: #bbcbd8; margin-top: 16px; max-width: 24ch }
+.overline, .intro .overline { font-size: .72rem; font-weight: 700; letter-spacing: .13em; text-transform: uppercase; margin: 0 0 9px; color: var(--teal) }
+.intro .overline { color: var(--lime) }
+h1, h2, h3 { margin: 0; line-height: 1.1; letter-spacing: -.045em }
+h1 { font-size: clamp(2.2rem,4vw,3.05rem); font-weight: 600 }
+h2 { font-size: clamp(1.85rem,3.3vw,2.4rem); font-weight: 650 }
+h3 { font-size: 1.07rem; letter-spacing: -.02em }
+button, input, textarea { font: inherit; color: inherit }
+button, summary { cursor: pointer }
+button { background: none; border: 0; padding: 0; font-weight: 600 }
+button:disabled { cursor: default }
+button:disabled:not(nav button) { opacity: .6 }
+a, .link, summary { color: var(--teal); font-weight: 600; text-underline-offset: 3px }
+.link:hover, summary:hover { text-decoration: underline }
+:focus-visible { outline: 3px solid #49ad9f; outline-offset: 3px }
+nav ol { list-style: none; padding: 0; margin: 0 }
+nav li { position: relative }
+nav li+li { margin-top: 17px }
+nav li+li::before { content: ""; height: 17px; width: 1px; background: #ffffff35; position: absolute; top: -17px; left: 16px }
+nav button { font-size: .925rem; line-height: 1.2; gap: 14px; color: #a6bacb; text-align: left }
+nav b { font-size: .8rem; display: grid; place-items: center; border: 1px solid #ffffff45; width: 33px; height: 33px; border-radius: 50%; flex-shrink: 0 }
+nav button:enabled { color: white }
+nav button:enabled b { color: var(--lime); border-color: var(--lime) }
+nav [aria-current] button:enabled b { background: var(--lime); color: #142338 }
+.spectrum { margin: auto -8px 28px; padding-top: 32px; color: #a2dbb5; opacity: .65 }
+.privacy { font-size: .8rem; color: #ccdae2; gap: 7px }
+main { min-width: 0; padding: 31px clamp(36px,5vw,66px) 38px }
+.topline { justify-content: space-between; font-size: .86rem; margin-bottom: 30px }
+.state { color: #576875; gap: 7px; font-size: .8rem; font-weight: 600 }
+.state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #ca822b }
+.state.ready::before { background: #098268; box-shadow: 0 0 0 4px #dff7ec }
+fieldset { border: 0; padding: 0; margin: 0; min-width: 0 }
+label, legend { font-size: .89rem; display: block; font-weight: 600; margin: 16px 0 6px; padding: 0 }
+label span { font-size: .8rem; color: var(--muted); font-weight: 400; margin-left: 5px }
+input:not([type=radio]), textarea { border: 1px solid #bfccd3; border-radius: 9px; width: 100%; display: block; padding: 11px 13px; min-height: 45px; font-size: .94rem; line-height: 1.4; box-shadow: 0 1px 2px #15283c06; background: white }
+input::placeholder, textarea::placeholder { color: #6b7b88 }
+textarea { resize: vertical }
+input:focus-visible, textarea:focus-visible { border-color: var(--teal); outline: 3px solid #009e8521; outline-offset: 0 }
+input[aria-invalid], textarea[aria-invalid] { border-color: #b23c24 }
+.masked { position: relative }
+.masked input#apiKey { padding-right: 70px }
+.masked button { position: absolute; right: 0; top: 0; height: 100%; width: 65px; font-size: .86rem }
+details { margin-top: 15px; font-size: .91rem }
+details[open] { background: #f2f7f7; border-radius: 11px; padding: 15px }
+details .secondary, #stop { margin-top: 12px }
+.hint { font-size: .82rem; line-height: 1.5 }
+#exitBar { text-align: left; margin-top: 16px; font-size: .8rem }
+#exit { color: var(--muted) }
+.actions { justify-content: flex-end; border-top: 1px solid var(--line); margin-top: 24px; padding-top: 21px }
+.actions .link { margin-right: auto; font-size: .94rem }
+.primary, .secondary { display: inline-flex; align-items: center; justify-content: center; min-height: 45px; padding: 11px 21px; border-radius: 10px; font-size: .94rem; text-decoration: none; gap: 16px }
+.primary { color: white; background: var(--teal) }
+.primary:enabled:hover, a.primary:hover { background: #005246 }
+.secondary { color: #253d4c; background: white; border: 1px solid #c7d3da }
+.secondary:enabled:hover { background: #f1f6f6 }
+.modes { margin-top: 23px }
+.option { padding: 13px; margin-top: 9px; border: 1px solid #c5d1d8; border-radius: 12px; cursor: pointer }
+.option:has(:checked) { border-color: var(--teal); background: #f1faf6 }
+.option input { accent-color: var(--teal); width: 18px; height: 18px; flex-shrink: 0 }
+.option b { display: block; color: #142338; font-size: .92rem }
+.option small { font-size: .85rem; display: block; margin-top: 2px }
+dl { background: #f1f6f6; padding: 7px 18px; border-radius: 12px; margin: 24px 0; font-size: .92rem }
+dl div { padding: 12px 0; display: flex; justify-content: space-between; gap: 10px }
+dl div+div { border-top: 1px solid var(--line) }
+dt { color: var(--muted) }
+dd { margin: 0; font-weight: 600; text-align: right; overflow-wrap: anywhere }
+ul { padding-left: 20px; font-size: .92rem; color: var(--muted) }
+li+li { margin-top: 8px }
+.alert { padding: 12px 15px; font-size: .92rem; margin-bottom: 18px; color: #8d2b17; background: #fff0e8; border-radius: 10px; overflow-wrap: anywhere }
+.alert.success { background: #e1f8ec; color: #075849 }
+dialog { color: inherit; border: 0; width: min(420px,92%); border-radius: 18px; padding: 26px; box-shadow: 0 20px 60px #15253b24 }
+dialog::backdrop { background: #0c233d80 }
+dialog h2 { font-size: 1.6rem }
+#open { margin-top: 24px }
+#address, #reviewDomain { overflow-wrap: anywhere }
+#address { font-family: ui-monospace, monospace; font-size: .9rem }
+@media(max-width:800px) {
+  body { padding: 0; background: white; display: block }
+  .shell { display: block; border-radius: 0; box-shadow: none }
+  aside { padding: 20px 6vw }
+  .intro, .spectrum, .privacy { display: none }
+  nav ol { display: flex; gap: 16px; margin-top: 18px }
+  nav li+li { margin: 0 }
+  nav li+li::before { display: none }
+  nav button { font-size: .79rem; gap: 6px }
+  nav b { width: 26px; height: 26px }
+  main { padding: 22px 6vw 32px }
+  .topline { margin-bottom: 24px; flex-wrap: wrap; row-gap: 14px }
+}
+@media(max-width:490px) {
+  .topline, .state, .topline button { font-size: .78rem }
+  input:not([type=radio]), textarea { font-size: 1rem }
+  nav ol { gap: 10px; justify-content: space-between }
+  nav button { font-size: .73rem; max-width: 100px }
+  nav b { width: 23px; height: 23px; font-size: .7rem }
+  .actions { flex-wrap: wrap; gap: 8px }
+  .actions button { font-size: .86rem; padding-inline: 12px }
+  .actions .link { padding-left: 0 }
+  .actions button.primary { flex-grow: 1 }
+  dl div { display: block }
+  dd { text-align: left; margin-top: 3px }
+}

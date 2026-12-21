@@ -173,7 +173,11 @@ function TalkControl({ state, session }) {
 export default function StudentView({ user, isDark, toggleTheme, role }) {
   const [state, setState] = useState(initialSession);
   const session = useRef(null);
-  const [showMascot, setShowMascot] = useState(() => readPreference("showMascot") !== "false");
+  const [showMascot, setShowMascot] = useState(() => {
+    // Defer the large animated images on a live classroom network.
+    const saved = readPreference("showMascot");
+    return saved === null ? import.meta.env.MODE !== "production" : saved === "true";
+  });
 
   useEffect(() => {
     const client = createStudentSession(user, setState);

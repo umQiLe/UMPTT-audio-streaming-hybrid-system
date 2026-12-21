@@ -397,5 +397,6 @@ class WebSocketService {
   }
 }
 
+WebSocketService.roleOf = roleOf;
 WebSocketService.isLecturer = isLecturer;
 module.exports = WebSocketService;

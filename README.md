@@ -1,36 +1,52 @@
-# UMPTT · Classroom push-to-talk
+# VoxGate · UMPTT
 
-Students request a turn from their phones or laptops. The lecturer manages the queue, hears the current speaker, and can download a participation report. WebSockets carry room events and WebRTC carries the audio.
+**WebRTC-Based Classroom Push-to-Talk System with Real-Time Floor Control**
 
-**[Complete setup guide](SETUP.md)** · [Classroom review](docs/classroom-review.md) · [Verification results](docs/verification.md)
+VoxGate supports classroom discussion at Universiti Malaya. Students request a speaking turn from a phone or laptop. One lecturer manages the queue, listens to the current speaker and downloads the participation report. WebSockets carry room events and WebRTC carries the audio.
 
-## Try it on one computer
+**[Setup guide](SETUP.md)** · [Classroom review](docs/classroom-review.md) · [Verification and release checks](docs/verification.md)
 
-Use [Node.js 24 with npm](https://nodejs.org/en/download). In PowerShell, open the repository root, the folder containing both `ptt-backend` and `ptt-frontend`. For a fresh checkout, install both packages and start the demo.
+## Start VoxGate again on Windows
+
+In your local project folder, **double-click [LAUNCH_PTT.bat](LAUNCH_PTT.bat)**. Keep the launcher window open. If your browser doesn’t open automatically, visit [VoxGate setup on this computer](http://127.0.0.1:4182/).
+
+1. Select **Start saved classroom**. If you haven’t saved settings yet, enter your [Firebase web settings](SETUP.md#3-configure-firebase-for-a-live-classroom) and lecturer email, then choose **Save & start**.
+2. Select **Open classroom** and sign in with a listed lecturer account. Look for **Hosting** in setup and **Live** on the dashboard.
+3. In classroom network mode, share the QR code from the lecturer dashboard. The setup link works only on the host computer.
+
+**To stop**, select **Stop classroom** and confirm, then select **Close launcher**. If the classroom is already stopped, go straight to **Close launcher**. Closing a browser tab alone leaves the server running. Your saved settings stay on this computer.
+
+Prefer PowerShell? Run this command in the project folder, then open [http://127.0.0.1:4182/](http://127.0.0.1:4182/).
+
+```powershell
+npm.cmd --prefix ptt-backend run setup
+```
+
+[More launch options](SETUP.md#6-windows-launchers-and-development) · [First-time setup](#first-time-setup)
+
+## First-time setup
+
+On a fresh checkout, install [Node.js 24 with npm](https://nodejs.org/en/download) and run these commands in PowerShell at the repository root.
 
 ```powershell
 npm.cmd --prefix ptt-backend ci --ignore-scripts
 npm.cmd --prefix ptt-frontend ci --ignore-scripts
-npm.cmd --prefix ptt-frontend run demo
+npm.cmd --prefix ptt-frontend run build
+.\LAUNCH_PTT.bat
 ```
 
-Open [the role chooser](http://127.0.0.1:4180/) in Chrome. Open **Dr. Lee**, **Aya Tan** and **Ben Lim** in separate tabs. Request a turn as Aya, request again as Ben, then choose **Requests → Grant** on Dr. Lee’s dashboard. Hold the talk button to transmit and release it to mute. Press Ctrl+C in the terminal to stop.
+1. Open the [local host console](http://127.0.0.1:4182/). In [Firebase Console](https://console.firebase.google.com/), go to **Project settings → General → Your apps → Web**. Paste your Firebase **web** configuration or enter the Web API key, Project ID and Web App ID. Leave the auth domain blank for the default. Never enter a service-account key.
+2. Add your lecturer Google address and choose **This computer** for the first sign-in. Enable Google in Firebase Authentication and authorize `localhost`.
+3. Choose **Save & start**, then **Open classroom**. After a lecturer signs in, the console shows **Hosting**. For phones, follow the [network and HTTPS steps](SETUP.md#4-prepare-https-and-connectivity) and [live checklist](SETUP.md#7-check-a-live-classroom).
 
-The demo stays on this computer. It uses fictional accounts, generated audio and in-memory attendance. You can run it without Firebase, a microphone, certificates, administrator access or firewall changes.
+## Try a class without Firebase
 
-## Choose a setup
+With dependencies installed, run `npm.cmd --prefix ptt-frontend run demo`. Open the [local role chooser](http://127.0.0.1:4180/) in Chrome. Open **Dr. Lee**, **Aya Tan** and **Ben Lim** in separate tabs. Request a turn as Aya, request again as Ben, then choose **Requests → Grant** on Dr. Lee’s dashboard. Hold the talk button to transmit, release it to mute. Press Ctrl+C in the terminal to stop.
 
-| Goal | Start here | Browser address |
-| --- | --- | --- |
-| Test the queue and reports locally | [Local demo](SETUP.md#2-run-the-local-demo) | `http://127.0.0.1:4180/` |
-| Connect real devices | [Live classroom](SETUP.md#3-configure-firebase-for-a-live-classroom) | `https://<classroom-host>:8081/` |
-| Develop with hot reload on Windows | [Windows launchers](SETUP.md#6-windows-launchers-and-development) | `https://<lan-ip>:5173/` |
-| Run the automated checks | [Tests and troubleshooting](SETUP.md#8-run-the-checks) | No running classroom required |
-
-The Windows batch launcher expects an existing frontend build. Both Windows launchers can change firewall rules. Read the [launch notes](SETUP.md#6-windows-launchers-and-development) before running either.
+The [demo](ptt-frontend/README.md) uses fictional accounts, generated audio and in-memory attendance. No accounts, microphone, certificates or firewall changes are needed.
 
 ## Project layout
 
-- [`ptt-frontend/`](ptt-frontend/) contains the React interface, browser audio, tests and [local demo](ptt-frontend/demo/).
-- [`ptt-backend/`](ptt-backend/) contains the Express server, WebSocket room, Firebase verification, statistics and PDF generation.
-- [`docs/`](docs/) contains review findings and verification notes.
+- [Frontend](ptt-frontend/) contains the React interface, WebRTC audio, tests and demo adapters.
+- [Backend](ptt-backend/) contains the local setup console, classroom server, room controls, statistics and PDF reports.
+- [Release checks](SETUP.md#8-run-the-checks) cover the two packages and the integrated server.

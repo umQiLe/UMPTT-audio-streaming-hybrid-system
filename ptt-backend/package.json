@@ -1,20 +1,21 @@
 {
   "name": "ptt-backend",
   "version": "1.0.0",
-  "main": "index.js",
+  "main": "src/index.js",
   "scripts": {
     "test": "jest",
-    "serve": "node serve.js"
+    "serve": "node serve.js",
+    "setup": "node setup.js",
+    "start": "node src/index.js",
+    "dev": "node src/index.js --dev"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "description": "",
   "dependencies": {
-    "dotenv": "^17.2.3",
     "express": "^5.1.0",
     "firebase-admin": "^13.5.0",
-    "mkcert": "^3.2.0",
     "pdfkit": "^0.17.2",
     "ws": "^8.18.3"
   },

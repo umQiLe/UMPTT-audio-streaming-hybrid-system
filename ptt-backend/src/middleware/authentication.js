@@ -1,39 +1,26 @@
+const { createProjectVerifier } = require('../config/firebase');
 
-const firebaseAuth = require('../config/firebase');
-
-async function verifyClientToken(token) {
-
-  if (!token) {
-    console.error("[ERROR] [Auth] Error: No token provided in URL.");
-    throw new Error('No authentication token provided.');
-  }
-
-  try {
-    // Verify with Firebase
-    const decodedToken = await firebaseAuth.verifyIdToken(token);
-
-    const user = {
-      uid: decodedToken.uid,
-      name: decodedToken.name || 'Unnamed User',
-      email: decodedToken.email,
-      picture: decodedToken.picture || null,
-    };
-
-    // Check Email Domain
-    const allowedDomains = ['@siswa.um.edu.my', '@siswa-old.um.edu.my', '@um.edu.my'];
-    const isAllowed = allowedDomains.some(domain => user.email.endsWith(domain));
-
-    if (!user.email || !isAllowed) {
-      console.error(`[ERROR] [Auth] BLOCKED: Domain not allowed for ${user.email}`);
-      throw new Error('Access denied. Domain not authorized.');
+function createIdentityVerifier(settings, verify = createProjectVerifier(settings.firebase.projectId)) {
+  const lecturers = new Set(settings.lecturers);
+  return async function verifyClientToken(proof) {
+    if (typeof proof !== 'string' || !proof) throw new Error('Sign in required');
+    const account = await verify(proof);
+    const email = typeof account?.email === 'string' ? account.email.trim().toLowerCase() : '';
+    const student = /^[^@\s]+@siswa(?:-old)?\.um\.edu\.my$/.test(email);
+    const lecturer = /^[^@\s]+@(?:um\.edu\.my|gmail\.com)$/.test(email) && lecturers.has(email);
+    if (!account?.uid || account.email_verified !== true
+      || account.firebase?.sign_in_provider !== 'google.com' || (!student && !lecturer)) {
+      const error = new Error('This account is not allowed in the classroom.');
+      error.code = 'ACCOUNT_NOT_ALLOWED';
+      throw error;
     }
-
-    return user;
-
-  } catch (error) {
-    console.error('[ERROR] [Auth] FAILED:', error.message);
-    throw new Error(`Token verification failed: ${error.message}`);
-  }
+    return {
+      uid: account.uid, email, emailVerified: true,
+      name: typeof account.name === 'string' && account.name.trim() ? account.name.trim() : email.split('@')[0],
+      picture: typeof account.picture === 'string' && /^https:\/\/[a-z0-9.-]+\.googleusercontent\.com\//i.test(account.picture)
+        ? account.picture : null,
+    };
+  };
 }
 
-module.exports = { verifyClientToken };
+module.exports = { createIdentityVerifier };

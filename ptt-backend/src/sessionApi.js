@@ -6,7 +6,7 @@ const WebSocketService = require('./services/websocket');
 function createSessionApi({ stats, reports, verifyUser, systemInfo }) {
   const router = express.Router();
 
-  const lecturerOnly = async (req, res, next) => {
+  const identify = async (req, res, next) => {
     res.set('Cache-Control', 'private, no-store');
     const bearer = /^Bearer ([^\s]+)$/i.exec(req.get('authorization') || '');
     if (!bearer) return res.status(401).json({ error: 'Sign in required' });
@@ -14,16 +14,26 @@ function createSessionApi({ stats, reports, verifyUser, systemInfo }) {
     let user;
     try {
       user = await verifyUser(bearer[1]);
-    } catch {
+    } catch (error) {
+      if (error?.code === 'ACCOUNT_NOT_ALLOWED') return res.status(403).json({ error: 'Account not allowed' });
       return res.status(401).json({ error: 'Sign in required' });
     }
-    if (!user?.uid || !WebSocketService.isLecturer(user)) {
-      return res.status(403).json({ error: 'Lecturer access required' });
-    }
-
-    res.locals.lecturerId = user.uid;
+    const role = WebSocketService.roleOf(user);
+    if (!user?.uid || !role) return res.status(403).json({ error: 'Account not allowed' });
+    res.locals.role = role;
+    res.locals.uid = user.uid;
     next();
   };
+
+  // A verified account can ask about its own access before the interface
+  // mounts. This never returns the lecturer list or any other person's role.
+  router.get('/classroom/access', identify, (_req, res) => res.json({ role: res.locals.role }));
+
+  const lecturerOnly = [identify, (_req, res, next) => {
+    if (res.locals.role !== 'lecturer') return res.status(403).json({ error: 'Lecturer access required' });
+    res.locals.lecturerId = res.locals.uid;
+    next();
+  }];
 
   router.get('/system/info', lecturerOnly, async (_req, res) => {
     res.json(await systemInfo());

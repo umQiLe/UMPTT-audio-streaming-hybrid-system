@@ -1,0 +1,2 @@
+# Keep the Windows entry point usable after checkouts on any platform.
+/LAUNCH_PTT.bat text eol=crlf

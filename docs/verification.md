@@ -1,6 +1,36 @@
-# Classroom verification
+# VoxGate classroom verification
 
-The [review plan](classroom-review.md) uses `f1095fb` as its baseline. The work is on `codex/umptt-review`. See [the demo instructions](../ptt-frontend/README.md) to repeat the walkthrough.
+## Local setup and release checks
+
+The live setup changes were checked locally against `20d9450` on Windows using Node.js 24.20.0. The test accounts and audio input were fictional. No production account or real key is needed for these checks.
+
+| Check | Observed result |
+| --- | --- |
+| Clean backend installation | The revised lockfile installed offline with lifecycle scripts disabled. The four runtime packages are Express, Firebase Admin, PDFKit and ws. |
+| Backend | 82 tests in five suites passed in the clean install, covering room transitions, access checks, HTTP, WebSockets, reports, setup, saved-setting replacement through a memory adapter and shutdown. |
+| Firebase integration | 12 additional tests passed with the application’s identity middleware and an in-memory Firebase verifier. They covered project selection, verified Google claims, the two student domains and the lecturer allowlist. |
+| Frontend | 114 tests across 13 files passed. ESLint passed on the isolated UI and demo sources. The production-only assistant default was changed after that run and included in the production build. |
+| Production build | Vite transformed 2,461 modules. The host validated the build manifest and all 14 browser resources. The bundle gets web settings from the server at runtime. |
+| Chrome setup | An in-memory setup server exercised missing fields, web snippet import, the network option, review, save, start and stop confirmation. Checked narrow and desktop layouts. |
+| Classroom in Chrome | A production-mode UI with a fictional provider used the classroom server on loopback. A lecturer admitted two students, Aya and Ben. Aya spoke, Ben queued and the lecturer handed him the floor. The queue cleared, both turns appeared in statistics and WebRTC quality samples appeared. The three tabs reported zero errors and warnings. |
+
+### Pre-Landing Review
+
+The mixed application, launcher and documentation change received a scoped [gstack review](https://github.com/garrytan/gstack/blob/a3bc7ef01d78d38871ce38a06f0d6a465d2b0a0d/review/SKILL.md) using local scope classification, test-change inspection and evidence checks. The static scan excluded Firebase and sign-in sources, which have separate build and simulated identity checks. No source was sent to an outside reviewer.
+
+- **Shutdown during startup.** A controlled pending startup showed that the listener could open after shutdown had already returned. The launcher now blocks new actions, waits for the pending action and closes the classroom once. The regression test failed before the change and passed afterwards.
+- **Gate edits.** The socket tests now assert the sign-in message separately and compare room actions after it. The package scripts and Vitest comment changed. No test was disabled or timeout relaxed.
+- **Other fixes from integration tests.** Handle port conflicts before attaching WebSockets, serve files relative to the verified build directory and include manifest-listed GIF assets.
+
+### Remaining live checks
+
+Run the [live pilot](../SETUP.md#7-check-a-live-classroom) with a real Firebase project, authorized accounts, a trusted HTTPS address, a lecturer laptop and two phones on the classroom network. Confirm audio intelligibility, device permissions, pause, handoff and a report before inviting a full class.
+
+---
+
+## Earlier classroom review
+
+The [review plan](classroom-review.md) uses `f1095fb` as its baseline. That review used `codex/umptt-review`. See [the demo instructions](../ptt-frontend/README.md) to repeat the walkthrough.
 
 ## What changed for people in the room
 
@@ -44,8 +74,8 @@ The first evidence check classified one blocking demo issue and one informationa
 
 **Edge cases.** Reviewed empty classes, zero samples, a participant leaving during confirmation, a hold interrupted by a device failure, a missed heartbeat, replaced connections, an unfinished snapshot after restart and the exact 10-second resume boundary. The server now releases a silent peer after an unanswered protocol ping. Synthetic tests cover the cleanup.
 
-## What still needs a deployment check
+## Scope of the earlier checks
 
 The demo uses generated audio and fictional identities on one computer. The full production launcher, real Firebase accounts, local certificate files, production records, firewall rules and physical microphones were outside the check. A real-device pilot should cover a lecturer laptop and two phones on the intended network, permission denial, headset changes, sleeping and waking a device, and intelligibility at the back of a room.
 
-The project’s existing Gmail lecturer allowance and single-session retention policy were preserved. Confirm those choices before opening the service to a wider audience. The [live classroom checklist](../SETUP.md#7-check-a-live-classroom) covers the remaining device and deployment checks.
+The earlier review retained the historical domain policy. The live setup now requires an explicit list of verified lecturer addresses, including Gmail addresses. Single-session retention remains in place.

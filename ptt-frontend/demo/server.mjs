@@ -12,8 +12,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const pathHere = (path) => fileURLToPath(new URL(path, import.meta.url));
 const backend = createRequire(new URL("../../ptt-backend/package.json", import.meta.url));
 const express = backend("express");
-const { WebSocketServer } = backend("ws");
-const WebSocketService = backend("./src/services/websocket");
+const attachRoom = backend("./src/roomTransport");
 const { StatsService } = backend("./src/services/statsService");
 const reports = backend("./src/services/reportService");
 const createSessionApi = backend("./src/sessionApi");
@@ -85,25 +84,12 @@ function runClassroom(assets) {
   });
 
   const server = createServer(app);
-  const sockets = new WebSocketServer({
-    server,
-    path: "/ws",
-    maxPayload: 128 * 1024,
-    verifyClient({ origin: requestOrigin, req }) {
-      if (req.headers.host !== address || requestOrigin !== origin) return false;
-      let role;
-      try {
-        role = new URL(req.url, origin).searchParams.get("token");
-      } catch {
-        return false;
-      }
-      if (!Object.hasOwn(roster, role)) return false;
-      req.person = identify(role);
-      return true;
-    },
+  attachRoom({
+    server, stats,
+    host: localHost,
+    verifyUser: identify,
+    accepts: (host, from) => host === address && from === origin,
   });
-  const room = new WebSocketService(sockets, localHost, stats);
-  sockets.on("connection", (ws, req) => room.handleConnection(ws, req.person));
   server.listen(port, localHost, () => console.log("Local classroom ready at " + origin + " (process " + process.pid + ")"));
 }
 

@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>VoxGate · Classroom setup</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/setup.css">
+  <script defer src="/fields.js"></script>
+  <script defer src="/setup.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <aside>
+      <div class="brand"><img alt="" src="/mark.svg" width="40" height="40"> VoxGate <small>UMPTT</small></div>
+      <div id="overview" class="intro">
+        <p class="overline">Host console</p>
+        <h1>Classroom<br> setup</h1>
+        <p>Connect Google sign-in and choose who can lead your room.</p>
+      </div>
+      <nav id="steps" aria-label="Setup progress">
+        <ol>
+          <li aria-current="step"><button type="button" data-step="0"><b>1</b>Firebase web app</button></li>
+          <li><button type="button" data-step="1" disabled><b>2</b>Classroom access</button></li>
+          <li><button type="button" data-step="2" disabled><b>3</b>Review &amp; start</button></li>
+        </ol>
+      </nav>
+      <div class="intro" id="online" hidden>
+        <p class="overline">Host console</p>
+        <h1>Classroom<br> status</h1>
+        <p>Keep this window nearby to check who has connected.</p>
+      </div>
+      <div class="spectrum" aria-hidden="true">
+        <svg viewBox="0 0 312 84" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round">
+          <path d="M3 39v6m9-12v18m9-24v30m9-20v10m9-12v14m9-24v34m9-40v46m9-36v26m9-16v6m9-14v22m9-36v50m9-58v66m9-52v38m9-26v14m9-10v6m9-16v26m9-32v38m9-28v18m9-16v14m9-28v42m9-50v58m9-68v78m9-66v54m9-46v38m9-27v16m9-14v12m9-22v32m9-38v44m9-38v32m9-22v12m9-10v8m9-16v24m9-22v20m9-16v12m9-10v8"/>
+        </svg>
+      </div>
+      <div class="privacy"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg> Setup stays on this computer</div>
+    </aside>
+    <main>
+      <div class="topline">
+        <span class="state" id="build" role="status">Checking web app</span>
+        <button type="button" id="saved" class="link">Start saved classroom <span aria-hidden="true">↗</span></button>
+      </div>
+      <noscript>This setup page requires JavaScript. Enable it and reload.</noscript>
+      <div class="alert" id="notice" role="alert" hidden></div>
+      <form autocomplete="off" id="setup" novalidate>
+        <fieldset id="controls">
+          <section id="connect">
+            <p class="overline">Step 1 of 3</p>
+            <h2 tabindex="-1">Connect Firebase</h2>
+            <p>Open <a href="https://console.firebase.google.com/" target="_blank" rel="noopener noreferrer">Firebase Console ↗</a> and choose <strong>Project settings → General → Your apps → Web</strong>. Copy the web app values below.</p>
+            <details id="import">
+              <summary>Paste the web config snippet</summary>
+              <label for="snippet">Firebase web configuration</label>
+              <textarea rows="4" id="snippet" maxlength="16000" spellcheck="false" placeholder="const firebaseConfig = { … }"></textarea>
+              <p class="hint">Only the four web fields below are used. Never paste a private key or service account.</p>
+              <button type="button" id="fill" class="secondary">Fill fields</button>
+            </details>
+            <label for="apiKey">Web API key</label>
+            <div class="masked"><input id="apiKey" type="password" autocomplete="off" placeholder="Paste web API key" autocapitalize="off" spellcheck="false" maxlength="128" required><button type="button" class="link" id="reveal" aria-pressed="false" aria-controls="apiKey">Show</button></div>
+            <label for="projectId">Project ID</label>
+            <input id="projectId" placeholder="seminar-room-123" spellcheck="false" autocapitalize="off" maxlength="30" required>
+            <label for="appId">Web App ID</label>
+            <input id="appId" placeholder="1:123456789:web:…" spellcheck="false" autocapitalize="off" maxlength="112" required>
+            <label for="authDomain">Auth domain <span>Optional</span></label>
+            <input id="authDomain" placeholder="your-project.firebaseapp.com" spellcheck="false" autocapitalize="off" maxlength="253">
+            <p class="hint">Leave the domain blank for Firebase’s default. Participants’ browsers receive these web settings. Never enter a private key.</p>
+          </section>
+
+          <section id="access" hidden>
+            <p class="overline">Step 2 of 3</p>
+            <h2 tabindex="-1">Classroom access</h2>
+            <p>Choose the Google accounts that can host. Only one lecturer can lead a session at a time.</p>
+            <label for="lecturers">Lecturer emails</label>
+            <textarea rows="2" id="lecturers" placeholder="lecturer@um.edu.my" autocapitalize="off" spellcheck="false" maxlength="8500" required></textarea>
+            <p class="hint">Use @um.edu.my or @gmail.com, separated by commas or new lines. Students can join with verified @siswa.um.edu.my or @siswa-old.um.edu.my accounts.</p>
+            <fieldset class="modes">
+              <legend>Where will people join?</legend>
+              <label class="option"><input type="radio" name="mode" value="local" checked><span><b>This computer</b><small>Test sign-in and the microphone on localhost.</small></span></label>
+              <label class="option"><input type="radio" name="mode" value="network"><span><b>Classroom network · HTTPS</b><small>Let students join from other devices.</small></span></label>
+            </fieldset>
+            <div id="network" hidden>
+              <label for="host">Classroom hostname or IPv4 address</label>
+              <input id="host" placeholder="room.example.edu" autocapitalize="off" spellcheck="false" maxlength="253">
+              <p class="hint">Install matching cert.pem and key.pem in ptt-backend. Devices must trust the certificate and reach port 8081. See SETUP.md for the network checklist.</p>
+            </div>
+          </section>
+
+          <section id="review" hidden>
+            <p class="overline">Step 3 of 3</p>
+            <h2 tabindex="-1">Review &amp; start</h2>
+            <p>Save these settings on this computer. You can start the saved classroom next time without re-entering them.</p>
+            <dl>
+              <div><dt>Firebase project</dt><dd id="reviewProject"></dd></div>
+              <div><dt>Lecturer access</dt><dd id="reviewLecturers"></dd></div>
+              <div><dt>Classroom URL</dt><dd id="reviewUrl"></dd></div>
+            </dl>
+            <h3>Before you sign in</h3>
+            <ul>
+              <li>Enable Google under Firebase Authentication → Sign-in method.</li>
+              <li>Add <strong id="reviewDomain"></strong> under Authentication → Settings → Authorized domains.</li>
+              <li id="reviewHttps" hidden>Check the certificate on each participating device.</li>
+            </ul>
+            <p class="hint">Startup checks the app and network settings. Your first Google sign-in verifies the web key and account access.</p>
+          </section>
+          <div class="actions">
+            <button type="button" id="back" class="link" hidden>← Back</button>
+            <button type="button" id="save" class="secondary" hidden>Save only</button>
+            <button type="submit" id="next" class="primary" disabled>Continue <span aria-hidden="true">→</span></button>
+          </div>
+        </fieldset>
+      </form>
+      <section id="live" hidden>
+        <p class="overline">Classroom server</p>
+        <h2 tabindex="-1">The server is running</h2>
+        <p id="audience"></p>
+        <a id="open" class="primary" target="_blank" rel="noopener noreferrer">Open classroom ↗</a>
+        <p id="address"></p>
+        <dl aria-live="polite">
+          <div><dt>Lecturer</dt><dd id="lecturerState"></dd></div>
+          <div><dt>Students connected</dt><dd id="students"></dd></div>
+        </dl>
+        <p id="connectionHint"></p>
+        <p class="hint">Keep the launcher running. Before class, test a student’s microphone, the lecturer’s audio and a session report.</p>
+        <button id="stop" type="button" class="secondary">Stop classroom</button>
+      </section>
+      <div id="exitBar"><button class="link" id="exit" type="button">Close launcher</button></div>
+      <section id="closed" hidden>
+        <p class="overline">Host console</p>
+        <h2 tabindex="-1">Launcher closed</h2>
+        <p>Double-click <strong>LAUNCH_PTT.bat</strong> to open setup again. You can close this tab.</p>
+      </section>
+    </main>
+  </div>
+  <dialog id="confirmation" aria-labelledby="confirmTitle">
+    <h2 id="confirmTitle"></h2>
+    <p id="confirmText"></p>
+    <div class="actions">
+      <button type="button" id="cancel" class="secondary" autofocus>Cancel</button>
+      <button type="button" id="confirm" class="primary"></button>
+    </div>
+  </dialog>
+</body>
+</html>

@@ -25,4 +25,4 @@ Follow the [setup guide](../SETUP.md) to reproduce the scenarios and compare the
 
 ## Decisions for the next release
 
-Keep the current student and lecturer domain rules in this update, including the existing Gmail lecturer exception. Before a public rollout, confirm whether that exception is still needed. Confirm the current-session-only retention policy with the project owner before adding historical reports.
+The original review preserved the lecturer domains. VoxGate now also requires each lecturer’s exact verified Google address in the host’s settings. A Gmail address is eligible only if explicitly listed. The server keeps one session. Export the class report before starting the next class.

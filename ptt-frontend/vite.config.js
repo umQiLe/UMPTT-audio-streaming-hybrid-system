@@ -1,49 +1,49 @@
-import { defineConfig } from 'vite'
-import react from '@vitejs/plugin-react'
-import tailwindcss from '@tailwindcss/vite'
-import fs from 'fs'
-import path from 'path'
-import { fileURLToPath } from 'node:url'
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
-const projectRoot = fileURLToPath(new URL('.', import.meta.url))
+const local = (name) => fileURLToPath(new URL(name, import.meta.url));
+const api = "http://127.0.0.1:8081";
 
-// We point to the certificates created by the backend
-// Assumption: ptt-frontend and ptt-backend are next to each other
-const certPath = path.resolve(projectRoot, '../ptt-backend/cert.pem');
-const keyPath = path.resolve(projectRoot, '../ptt-backend/key.pem');
-
-// Check if certs exist before trying to use them
-const httpsConfig = fs.existsSync(certPath) && fs.existsSync(keyPath) ? {
-  key: fs.readFileSync(keyPath),
-  cert: fs.readFileSync(certPath),
-} : false;
+// Publish the two browser resources explicitly. Public web configuration
+// comes from the running classroom, so no local settings belong in a build.
+const resources = new Map([
+  ["logo.png", "image/png"],
+  ["vad-processor.js", "text/javascript"],
+]);
+const resource = name => readFileSync(local("./public/" + name));
+const classroomFiles = {
+  name: "classroom-files",
+  configureServer(server) {
+    server.middlewares.use((req, res, next) => {
+      const name = req.url.slice(1);
+      if (!resources.has(name)) return next();
+      res.setHeader("Content-Type", resources.get(name));
+      res.end(resource(name));
+    });
+  },
+  generateBundle() {
+    for (const name of resources.keys()) {
+      this.emitFile({ type: "asset", fileName: name, source: resource(name) });
+    }
+  },
+};
 
 export default defineConfig({
-  plugins: [
-    react(),
-    tailwindcss(),
-  ],
-  resolve: {
-    alias: {
-      "@": path.resolve(projectRoot, "./src"),
+  envDir: false,
+  publicDir: false,
+  plugins: [react(), tailwindcss(), classroomFiles],
+  build: { manifest: "build-manifest.json" },
+  resolve: { alias: { "@": local("./src") } },
+  server: {
+    host: "127.0.0.1",
+    port: 5173,
+    strictPort: true,
+    proxy: {
+      "/ws": { target: api, changeOrigin: true, ws: true },
+      "/api": { target: api, changeOrigin: true },
     },
   },
-  server: {
-    // This allows the server to be accessible on your local network
-    host: '0.0.0.0',
-    https: httpsConfig,
-    port: 5173,
-    proxy: {
-      '/ws': {
-        target: 'wss://localhost:8081',
-        ws: true,
-        secure: false,
-      },
-      '/api': {
-        target: 'https://localhost:8081',
-        secure: false,
-        changeOrigin: true
-      }
-    }
-  }
-})
+});
